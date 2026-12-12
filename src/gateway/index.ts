@@ -20,6 +20,7 @@
  */
 
 import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -39,7 +40,11 @@ import { GatewayAuth, remoteAgentName, type AuthParams, type ClientInfo } from "
 
 /** The first daemon version that applies per-agent access rules. */
 export const MIN_DAEMON_VERSION = "0.12.0";
-export const GATEWAY_VERSION = "0.12.0";
+/** The installed package version, read from package.json so it never goes stale. */
+export const GATEWAY_VERSION: string = (() => {
+  try { return String(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version); }
+  catch { return "0.0.0"; }
+})();
 
 export function versionAtLeast(have: string, need: string): boolean {
   const a = have.split(".").map((n) => parseInt(n, 10) || 0);
