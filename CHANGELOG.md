@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-12
+
 ### Added
 - **Owner approvals: Charles's approval is now something only he can give.** Before this, an agent proved he had approved something by saying so: a `charles_confirmed: true` flag, or his words typed into `charles_said`. Any agent could write either. Now an agent asks with the new `owner_approval` tool for one exact action (confirm a memory, replace another agent's belief, write privacy classes, close a desk item that waits for him). He reads that exact content on the owner page of the gateway (`/owner`) and approves or denies it with a passphrase only he knows. Only a salted scrypt hash of the passphrase is kept, in `~/.sould/owner/owner-key.json`, readable by his account alone. An approval fits only the content he read, works once, and lapses after 48 hours. Five wrong passphrases lock approvals for 15 minutes.
 - **The owner page.** `http://127.0.0.1:19780/owner`. The first visit sets the passphrase and asks for the set-up code from the file on his own computer, which proves someone is at that computer. After that the page lists nothing until the passphrase is typed, then shows each waiting request with its exact content, who asked, and the agent's note marked as the agent's words.
