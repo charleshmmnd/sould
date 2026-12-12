@@ -674,7 +674,7 @@ async function shutdown() {
 }
 // ── Main ──────────────────────────────────────────────────────────────────────
 async function main() {
-    const server = new Server({ name: "sould", version: "0.13.0" }, { capabilities: { tools: {} } });
+    const server = new Server({ name: "sould", version: "0.13.1" }, { capabilities: { tools: {} } });
     // Register tool list handler
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
         tools: TOOLS,
