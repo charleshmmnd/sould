@@ -100,6 +100,16 @@ describe("the store keeps where a record came from", () => {
     expect(s.queryExec).toHaveBeenCalledTimes(1);
     expect(s.queryExec.mock.calls[0]![1]).toEqual({ privacy: "legal" });
   });
+  it("reads provenance for many rows in one query, and a failed read throws", async () => {
+    const s = bareStore() as ReturnType<typeof bareStore> & { queryFirst: ReturnType<typeof vi.fn> };
+    s.queryFirst = vi.fn(async () => [{ id: "memory:a1", author: "astra", privacy: "business" }, { id: "memory:b2" }]);
+    const got = await s.getProvenance(["memory:a1", "memory:b2", "memory:a1", "turn:zz", "memory:bad id; DROP"]);
+    expect(s.queryFirst).toHaveBeenCalledTimes(1);
+    expect(s.queryFirst.mock.calls[0]![0]).toMatch(/FROM memory:a1, memory:b2$/);
+    expect([...got.keys()]).toEqual(["memory:a1"]);
+    s.queryFirst = vi.fn(async () => { throw new Error("db down"); });
+    await expect(s.getProvenance(["memory:a1"])).rejects.toThrow("db down");
+  });
   it("a dispute marks both records and ties them, retiring neither", async () => {
     const s = bareStore();
     await s.markDisputed("memory:new1", "memory:old1");
@@ -161,6 +171,13 @@ describe("one model does not overwrite another's record", () => {
     const r = await commitKnowledge(state, correction({ author: "astra", charlesConfirmed: true }));
     expect(r.supersededIds).toEqual(["memory:old1"]);
     expect(state.store.markDisputed).not.toHaveBeenCalled();
+  });
+  it("when the author cannot be read, nothing is replaced", async () => {
+    const state = mockState("claude-code");
+    (state.store.getProvenance as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("db down"));
+    const r = await commitKnowledge(state, correction({ author: "claude-code" }));
+    expect(r.supersededIds).toEqual([]);
+    expect(r.disputedIds).toEqual(["memory:old1"]);
   });
   it("a correction with no named author behaves as it did before 1.0", async () => {
     const state = mockState("astra");
@@ -277,5 +294,65 @@ describe("a restricted agent's desk", () => {
     expect(await body(handleDesk(state, session("astra"), { action: "read", id: forCodex }))).toBe(`Desk: ${forCodex} was not left for astra.`);
     // a local agent still sees the whole desk
     expect(await body(handleDesk(state, session("codex"), { action: "list" }))).toContain("bank balance");
+  });
+});
+
+describe("recall for an agent without full access", () => {
+  const rows = [
+    ...Array.from({ length: 30 }, (_, i) => ({ id: `memory:u${i}`, text: `unclassified private note ${i}`, score: 0.95 - i * 0.005, table: "memory" })),
+    { id: "memory:biz", text: "the agency pays the bills", score: 0.6, table: "memory" },
+    { id: "memory:legal", text: "the custody order", score: 0.59, table: "memory" },
+    { id: "memory:own", text: "what the remote agent wrote itself", score: 0.58, table: "memory" },
+    { id: "turn:t1", text: "a conversation turn", score: 0.99, table: "turn" },
+    { id: "concept:c1", text: "a concept", score: 0.98, table: "concept" },
+  ];
+  const provenance = new Map<string, Record<string, unknown>>([
+    ["memory:biz", { author: "claude-code", privacy: "business", verify_status: "verified" }],
+    ["memory:legal", { author: "claude-code", privacy: "legal", verify_status: "verified" }],
+    ["memory:own", { author: "astra", verify_status: "assumed" }],
+  ]);
+  async function run(agent: string, getProvenance = async (ids: string[]) => new Map(ids.filter((i) => provenance.has(i)).map((i) => [i, provenance.get(i)!]))) {
+    const { createRecallToolDef, RESTRICTED_SEARCH_DEPTH } = await import("../src/engine/tools/recall.js");
+    const { SessionState } = await import("../src/engine/state.js");
+    const seen: Array<Record<string, number>> = [];
+    const state = {
+      store: {
+        isAvailable: () => true,
+        vectorSearch: async (_v: number[], _s: string, limits: Record<string, number>) => { seen.push(limits); return rows.filter((r) => (limits[r.table] ?? 0) > 0); },
+        graphExpand: async () => [],
+        recordRetrievalOutcome: async () => {},
+        getProvenance,
+      },
+      embeddings: { isAvailable: () => true, embed: async () => new Array(1024).fill(0) },
+    } as unknown as GlobalPluginState;
+    const s = new SessionState("s-access", "k");
+    s.agent = agent;
+    const out = await createRecallToolDef(state, s).execute("c1", { query: "bills", limit: 5 });
+    return { text: (out.content[0] as { text: string }).text, limits: seen[0]!, depth: RESTRICTED_SEARCH_DEPTH };
+  }
+  beforeEach(() => { _resetAccessCache(); process.env.SOULD_ACCESS_FILE = "/nonexistent/access.json"; });
+  afterEach(() => { delete process.env.SOULD_ACCESS_FILE; _resetAccessCache(); });
+
+  it("searches memories only, deeper than the limit, and returns what the policy allows though 30 private notes rank higher", async () => {
+    const r = await run("astra");
+    expect(r.limits).toMatchObject({ turn: 0, concept: 0, artifact: 0, memory: r.depth });
+    expect(r.text).toContain("the agency pays the bills");
+    expect(r.text).toContain("by:claude-code verified");
+    expect(r.text).toContain("what the remote agent wrote itself");
+    expect(r.text).not.toContain("custody");
+    expect(r.text).not.toContain("unclassified private note");
+    expect(r.text).not.toContain("conversation turn");
+    expect(r.text).toMatch(/^Found 2 results/);
+  });
+  it("hands over nothing when the classes cannot be read", async () => {
+    const r = await run("astra", async () => { throw new Error("db down"); });
+    expect(r.text).toMatch(/^No memories found/);
+    expect(r.text).not.toContain("pays the bills");
+  });
+  it("a local agent's recall is unchanged", async () => {
+    const r = await run("claude-code");
+    expect(r.limits.memory).toBe(5);
+    expect(r.limits.turn).toBe(5);
+    expect(r.text).toMatch(/^Found 5 results/);
   });
 });

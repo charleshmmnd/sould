@@ -2218,20 +2218,22 @@ export class SurrealStore {
     await this.queryExec(`UPDATE ${id} SET ${set.join(", ")} WHERE author IS NONE`, bind);
   }
 
-  /** 1.0 authorship: author fields for a handful of rows, for display in recall, for the
-   *  access check, and for reporting what a row carries after a save. Rows that carry none
-   *  of these fields are left out. */
+  /** 1.0 authorship: author fields for a set of rows, for display in recall, for the access
+   *  check, and for reporting what a row carries after a save. One query for all of them.
+   *  Rows that carry none of these fields are left out. A failed read throws: a caller that
+   *  decides access from this must treat that as "not allowed", never as "no restriction". */
   async getProvenance(ids: string[]): Promise<Map<string, ProvenanceRow>> {
     const out = new Map<string, ProvenanceRow>();
-    for (const id of ids.filter((i) => /^(memory|concept):/.test(i))) {
-      try {
-        assertRecordId(id);
-        const rows = await this.queryFirst<ProvenanceRow>(
-          `SELECT author, author_model, verify_status, privacy, origin_source, original_date, imported_at, charles_confirmed, contributor_confidence FROM ${id}`,
-        );
-        const r = rows[0];
-        if (r && (r.author || r.privacy || r.verify_status)) out.set(id, r);
-      } catch { /* display only */ }
+    const safe = [...new Set(ids)].filter((i) => {
+      if (!/^(memory|concept):/.test(i)) return false;
+      try { assertRecordId(i); return true; } catch { return false; }
+    });
+    if (safe.length === 0) return out;
+    const rows = await this.queryFirst<ProvenanceRow & { id: unknown }>(
+      `SELECT id, author, author_model, verify_status, privacy, origin_source, original_date, imported_at, charles_confirmed, contributor_confidence FROM ${safe.join(", ")}`,
+    );
+    for (const r of rows) {
+      if (r && (r.author || r.privacy || r.verify_status)) out.set(String(r.id), r);
     }
     return out;
   }

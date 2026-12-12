@@ -42,3 +42,6 @@ CREATE desk_item:d2 SET title = 'for codex', author = 'claude-code', to = 'codex
 CREATE desk_item:d3 SET title = 'for anyone', author = 'claude-code', status = 'open', updated_at = time::now();
 CREATE desk_item:d4 SET title = 'from astra', author = 'astra', to = 'claude-code', status = 'open', updated_at = time::now();
 LET \$only = 'astra'; SELECT * FROM desk_item WHERE status != 'closed' AND (to = \$only OR author = \$only) ORDER BY updated_at DESC LIMIT 30;" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d[-1]['status'], sorted(r['id'] for r in d[-1]['result']))"
+
+echo "--- provenance for several rows in one query (expect three rows, ids as table:key)"
+q "SELECT id, author, verify_status, privacy FROM memory:old1, memory:new1, memory:imp1, memory:missing;" | show

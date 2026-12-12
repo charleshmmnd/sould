@@ -4,6 +4,13 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-12
+
+### Fixed
+- **A restricted agent's recall came back nearly empty.** The access check ran after the top results were chosen, and most of an older memory has no privacy class, so the few records the agent was allowed to read rarely made the cut. Its search now reads 80 memories deep and the access check runs before ranking, so it gets the best of what it may read.
+- **An unreadable author no longer counts as permission.** If the author of a correction's target cannot be read, the target is kept as a dispute and not retired. If privacy classes cannot be read, a restricted agent is handed nothing.
+- The provenance lookup is one query for all rows.
+
 ## [0.12.1] - 2026-12-12
 
 ### Fixed

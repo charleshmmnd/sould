@@ -854,10 +854,14 @@ async function commitCorrection(deps, data) {
     //     written through Claude Code. A correction Charles confirmed himself goes through.
     const corrector = data.provenance?.author ?? "";
     if (corrector && data.provenance?.charlesConfirmed !== true) {
-        const owners = await store.getProvenance(targets.filter((t) => t.kind === "memory").map((t) => t.id)).catch(() => new Map());
+        // If the authors cannot be read, nothing is replaced: every memory target becomes a
+        // dispute. Not knowing who wrote a record is not permission to retire it.
+        const owners = await store.getProvenance(targets.filter((t) => t.kind === "memory").map((t) => t.id)).catch(() => null);
         const kept = [];
         for (const t of targets) {
-            const owner = t.kind === "memory" ? (owners.get(t.id)?.author ?? "claude-code") : "claude-code";
+            const owner = t.kind !== "memory" ? "claude-code"
+                : owners === null ? "an author that could not be read"
+                    : (owners.get(t.id)?.author ?? "claude-code");
             if (owner === corrector) {
                 kept.push(t);
                 continue;

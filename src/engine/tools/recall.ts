@@ -91,6 +91,9 @@ const recallSchema = Type.Object({
   limit: Type.Optional(Type.Number({ description: "Max results to return. Default: 5, max: 15." })),
 });
 
+/** How many memories a restricted agent's search reads before the access check. */
+export const RESTRICTED_SEARCH_DEPTH = 80;
+
 export function createRecallToolDef(state: GlobalPluginState, session: SessionState) {
   return {
     name: "recall",
@@ -120,14 +123,24 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
           };
         }
 
-        const limits = {
-          turn: scope === "all" || scope === "turns" ? maxResults : 0,
-          identity: 0,
-          concept: scope === "all" || scope === "concepts" ? maxResults : 0,
-          memory: scope === "all" || scope === "memories" ? maxResults : 0,
-          artifact: scope === "all" || scope === "artifacts" ? maxResults : 0,
-          reflection: scope === "all" || scope === "reflections" ? maxResults : 0,
-        };
+        // 1.0 access: an agent the owner has not given full access gets only memories whose
+        // privacy class its policy allows (or that it wrote itself). Conversation turns, files,
+        // concepts, reflections and graph neighbours carry no class, so they are not searched
+        // for it at all. Most of an older memory is unclassified, so its search goes much
+        // deeper than the number of results asked for, and the access check runs BEFORE
+        // ranking: the agent gets the best of what it may read, not whatever survived a cut.
+        const access = accessFor(session.agent);
+        const restricted = !access.all;
+        const limits = restricted
+          ? { turn: 0, identity: 0, concept: 0, memory: RESTRICTED_SEARCH_DEPTH, artifact: 0, reflection: 0 }
+          : {
+              turn: scope === "all" || scope === "turns" ? maxResults : 0,
+              identity: 0,
+              concept: scope === "all" || scope === "concepts" ? maxResults : 0,
+              memory: scope === "all" || scope === "memories" ? maxResults : 0,
+              artifact: scope === "all" || scope === "artifacts" ? maxResults : 0,
+              reflection: scope === "all" || scope === "reflections" ? maxResults : 0,
+            };
         const wantReflections = limits.reflection > 0;
         const reflectionRows = async (vec: number[]): Promise<VectorSearchResult[]> => {
           if (!wantReflections) return [];
@@ -197,7 +210,25 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
         // exact-term hit with a low cosine is still inside the reranked window.
         const scored: ScoredResult[] = results.map((r) => ({ ...r, finalScore: r.score ?? 0 }));
         const aliasOf = new Map(results.filter((r) => r.viaAlias).map((r) => [String(r.id), r.viaAlias as string]));
-        const deduped = deduplicateResults(scored);
+        let deduped = deduplicateResults(scored);
+        let prov = new Map<string, ProvenanceRow>();
+        let withheld = 0;
+        if (restricted) {
+          const before = deduped.length;
+          try {
+            prov = await store.getProvenance(deduped.map((r) => String(r.id)));
+            deduped = deduped.filter((r) => {
+              if (r.table !== "memory") return false;
+              const p = prov.get(String(r.id));
+              // An agent always reads back what it wrote itself.
+              return p?.author === session.agent || mayRead(access, p?.privacy);
+            });
+          } catch {
+            // If the classes cannot be read, nothing is handed over: not knowing is not a yes.
+            deduped = [];
+          }
+          withheld = before - deduped.length;
+        }
         const reranked = await rerankResults(deduped, params.query);
         // When the cross-encoder did not run (five or fewer candidates, model
         // unavailable, breaker open) nothing carries a crossScore; keep the
@@ -207,33 +238,12 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
           .slice(0, maxResults);
         const primaryIds = new Set(primary.map(r => r.id));
         let neighborList = neighbors.filter(n => !primaryIds.has(n.id)).slice(0, 5);
-        let all = primary;
+        const all = primary;
 
         // 1.0 authorship: say who wrote a memory and whether it was checked, so a reader
         // can tell one model's assumption from a verified fact.
-        let prov = new Map<string, ProvenanceRow>();
-        let provRead = true;
-        try { prov = await store.getProvenance(all.map((r) => String(r.id))); } catch { provRead = false; }
-
-        // 1.0 access: an agent the owner has not given full access gets only memories whose
-        // privacy class its policy allows. Conversation turns, files, concepts and graph
-        // neighbours carry no class, so they are not handed over at all. If the classes
-        // could not be read, nothing is handed over: not knowing is not a yes.
-        const access = accessFor(session.agent);
-        let withheld = 0;
-        if (!access.all) {
-          const before = all.length;
-          all = provRead
-            ? all.filter((r) => {
-                if (r.table !== "memory") return false;
-                const p = prov.get(String(r.id));
-                // An agent always reads back what it wrote itself.
-                return p?.author === session.agent || mayRead(access, p?.privacy);
-              })
-            : [];
-          withheld = before - all.length;
-          neighborList = [];
-        }
+        if (restricted) neighborList = [];
+        else { try { prov = await store.getProvenance(all.map((r) => String(r.id))); } catch { /* display only */ } }
 
         if (all.length === 0) {
           const why = withheld > 0 ? ` ${withheld} result(s) exist but are outside what the owner's access policy lets ${session.agent} read.` : "";

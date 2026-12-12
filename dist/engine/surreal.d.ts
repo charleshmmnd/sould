@@ -480,9 +480,10 @@ export declare class SurrealStore {
         charlesConfirmed?: boolean;
         privacy?: string;
     }): Promise<void>;
-    /** 1.0 authorship: author fields for a handful of rows, for display in recall, for the
-     *  access check, and for reporting what a row carries after a save. Rows that carry none
-     *  of these fields are left out. */
+    /** 1.0 authorship: author fields for a set of rows, for display in recall, for the access
+     *  check, and for reporting what a row carries after a save. One query for all of them.
+     *  Rows that carry none of these fields are left out. A failed read throws: a caller that
+     *  decides access from this must treat that as "not allowed", never as "no restriction". */
     getProvenance(ids: string[]): Promise<Map<string, ProvenanceRow>>;
     /**
      * 1.0 conflict rule: two records that disagree, written by different authors, are both kept.

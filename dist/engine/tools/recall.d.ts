@@ -33,6 +33,8 @@ export declare function fuseRecallArms(vector: VectorSearchResult[], lexical: Ve
     fused: number;
     lexical?: boolean;
 }>;
+/** How many memories a restricted agent's search reads before the access check. */
+export declare const RESTRICTED_SEARCH_DEPTH = 80;
 export declare function createRecallToolDef(state: GlobalPluginState, session: SessionState): {
     name: string;
     label: string;
