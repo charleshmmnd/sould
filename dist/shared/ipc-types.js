@@ -74,6 +74,7 @@ export const IPC_METHODS = [
     "tool.createSkill",
     "tool.getSkillBody",
     "tool.desk",
+    "tool.resources",
     "tool.updateSkill",
     // ── Claude Code hook handlers (mirror src/hook-handlers/*.ts) ──
     "hook.sessionStart",

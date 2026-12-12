@@ -507,6 +507,28 @@ export declare const MCP_TOOLS: readonly [{
         };
         readonly required: readonly ["action"];
     };
+}, {
+    readonly name: "resources";
+    readonly description: "Resource accountability. Read what the machine the memory runs on can take (disk, memory, load, and what Sould itself holds), or ask whether a job fits before starting it. Use check before anything that writes a lot: a build, a render, a download, a backup. It measures and reports; it deletes nothing. A server is a different machine and must be read there.";
+    readonly inputSchema: {
+        readonly type: "object";
+        readonly properties: {
+            readonly action: {
+                readonly type: "string";
+                readonly enum: readonly ["report", "check"];
+                readonly description: "report = the machine now; check = does a job writing need_mb at path fit, with a reserve left";
+            };
+            readonly need_mb: {
+                readonly type: "number";
+                readonly description: "For check. Megabytes the job will write";
+            };
+            readonly path: {
+                readonly type: "string";
+                readonly description: "For check: where the job writes (default: the home folder). For report: an extra path whose disk to include";
+            };
+        };
+        readonly required: readonly ["action"];
+    };
 }];
 /** Map MCP tool name (snake_case, what Claude Code sends) to IPC method name
  *  (dotted camelCase, what the daemon expects). The thin client looks up here

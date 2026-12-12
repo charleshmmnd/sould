@@ -61,6 +61,7 @@ import { handleSupersede } from "../tools/supersede.js";
 import { handleRecordRetrievalFeedback } from "../tools/record-retrieval-feedback.js";
 import { handleRecordFinding } from "../tools/record-finding.js";
 import { handleDesk } from "../tools/desk.js";
+import { handleResources } from "../tools/resources.js";
 import { cleanIdentityToken } from "../shared/agent-identity.js";
 import { handleClusterScan } from "../tools/cluster-scan.js";
 import { handleWhatIsMissing } from "../tools/what-is-missing.js";
@@ -1095,6 +1096,7 @@ async function main(): Promise<void> {
   server.register("tool.recordRetrievalFeedback", wrapToolHandler(handleRecordRetrievalFeedback, "record_retrieval_feedback"));
   server.register("tool.recordFinding", wrapToolHandler(handleRecordFinding, "record_finding"));
   server.register("tool.desk", wrapToolHandler(handleDesk, "desk"));
+  server.register("tool.resources", wrapToolHandler(handleResources, "resources"));
   server.register("tool.clusterScan", wrapToolHandler(handleClusterScan, "cluster_scan"));
   server.register("tool.whatIsMissing", wrapToolHandler(handleWhatIsMissing, "what_is_missing"));
   server.register("tool.createSkill", wrapToolHandler(handleCreateSkill, "create_skill"));

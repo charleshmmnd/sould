@@ -43,6 +43,7 @@ import { handleCreateSkill } from "./tools/create-skill.js";
 import { handleGetSkillBody } from "./tools/get-skill-body.js";
 import { handleUpdateSkill } from "./tools/update-skill.js";
 import { handleDesk } from "./tools/desk.js";
+import { handleResources } from "./tools/resources.js";
 import { resolveAgentIdentity } from "./shared/agent-identity.js";
 import { log } from "./engine/log.js";
 import { runBootstrapMaintenance } from "./engine/maintenance.js";
@@ -347,6 +348,19 @@ const TOOLS = [
             required: ["action"],
         },
     },
+    {
+        name: "resources",
+        description: "Resource accountability. Read what the machine the memory runs on can take (disk, memory, load, and what Sould itself holds), or ask whether a job fits before starting it. Use check before anything that writes a lot: a build, a render, a download, a backup. It measures and reports; it deletes nothing. A server is a different machine and must be read there.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                action: { type: "string", enum: ["report", "check"], description: "report = the machine now; check = does a job writing need_mb at path fit, with a reserve left" },
+                need_mb: { type: "number", description: "For check. Megabytes the job will write" },
+                path: { type: "string", description: "For check: where the job writes (default: the home folder). For report: an extra path whose disk to include" },
+            },
+            required: ["action"],
+        },
+    },
 ];
 // ── Tool handlers ─────────────────────────────────────────────────────────────
 /** Get or create a session for tool calls. Uses SOULD_SESSION_ID env var or a default. */
@@ -429,6 +443,8 @@ async function handleToolCall(name, args) {
                 return await handleUpdateSkill(globalState, session, args);
             case "desk":
                 return await handleDesk(globalState, session, args);
+            case "resources":
+                return await handleResources(globalState, session, args);
             default:
                 return { content: [{ type: "text", text: `Unknown tool: ${name}` }] };
         }
