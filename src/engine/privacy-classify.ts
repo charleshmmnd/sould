@@ -16,22 +16,27 @@ import type { PrivacyClass } from "./access.js";
 
 interface Rule { cls: PrivacyClass; why: string; re: RegExp }
 
+/** Checked before every class rule. A memory that mentions credentials is never given a
+ *  shareable class by rule, whatever else it is about: it stays unclassified. */
+const HOLD_BACK = /\b(password|passwd|passphrase|api[ _-]?keys?|secret\w*|tokens?|credential\w*|creds|ssh key|private key|\.pem|\.env|login (is|details|info)|2fa|one[- ]time code)\b/i;
+
 /** Most private first: the first rule that matches wins. */
 const RULES: Rule[] = [
   { cls: "legal", why: "mentions a court, case or lawyer",
-    re: /\b(custody|court|judge|lawyer|attorney|trial|hearing|reargument|subpoena|deposition|lawsuit|litigation|guardian ad litem|visitation|protective order|legal (bill|fee|matter)|transcript of)\b/i },
+    re: /\b(custody|court|judge|lawyer|attorney|trial|hearing|reargument|subpoena|deposition|lawsuit|litigation|guardian ad litem|visitation|protective order|legal (bill|fee|matter)|transcript of|police|arrest\w*|probation|restraining)\b/i },
   { cls: "family", why: "mentions family",
-    re: /\b(his son|my son|charles'?s? son|daycare|ex[- ]wife|ex[- ]girlfriend|co[- ]?parent\w*|parenting|his (mom|mother|dad|father|brother|sister|wife|girlfriend)|my (mom|mother|dad|father|brother|sister|wife|girlfriend|kid|child)|pediatric\w*|family matter)\b/i },
+    re: /\b(his son|my son|charles'?s? son|daycare|ex[- ]wife|ex[- ]girlfriend|co[- ]?parent\w*|parenting|his (mom|mother|dad|father|brother|sister|wife|girlfriend)|my (mom|mother|dad|father|brother|sister|wife|girlfriend|kid|child)|pediatric\w*|family matter|son|child support|divorc\w+|blevins)\b/i },
   { cls: "financial", why: "mentions personal money",
     re: /\b(debt|bank (account|balance)|checking account|credit card|credit score|loan|overdraft|mortgage|rent is|tax return|irs\b|cash pressure|living costs|can'?t afford|behind on|owes?\b|net worth|robinhood|brokerage|personal income|his bills|my bills)\b/i },
   { cls: "personal", why: "mentions health or private life",
-    re: /\b(diagnos\w+|medication|prescri\w+|therapy session|therapist|anxiety|depress\w+|doctor'?s? (visit|appointment)|his health|my health|surgery|dating|religio\w+|church|politic\w+|voted)\b/i },
+    re: /\b(diagnos\w+|medication|prescri\w+|therapy session|therapist|anxiety|depress\w+|doctor'?s? (visit|appointment)|his health|my health|surgery|dating|religio\w+|church|politic\w+|voted|medical|hospital|date of birth|social security|ssn|passport|home address)\b/i },
   { cls: "business", why: "about the work: sites, clients, code or servers",
     re: /\b(picks\w*|sould|can web|canwebmanagement|client|deploy\w*|build\w*|commit\w*|repo\w*|server|vps|nginx|wordpress|elementor|seo|affiliate|ticket\w*|site|page|template|cron|publish\w*|chatgpt|codex|claude|api|database|css|html|python|script|domain|hosting|leadforge|invoice|proposal|campaign|chosen adventure|shatterchess|chessitis|sleepbythebeach)\b/i },
 ];
 
 export function suggestClass(text: string): { cls: PrivacyClass | ""; why: string } {
   const t = String(text ?? "");
+  if (HOLD_BACK.test(t)) return { cls: "", why: "mentions credentials: never shared by rule, left unclassified" };
   for (const r of RULES) if (r.re.test(t)) return { cls: r.cls, why: r.why };
   return { cls: "", why: "no rule matched: left unclassified, which keeps it from remote agents" };
 }

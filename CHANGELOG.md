@@ -4,6 +4,11 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.12.4] - 2026-12-12
+
+### Changed
+- **Privacy word rules hold back credentials.** A memory that mentions a password, key, token, credentials or a secrets file is never given a shareable class by rule, whatever else it is about; it stays unclassified. More private words are caught (son, child support, divorce, police, arrest, medical, hospital, and a few identity terms).
+
 ## [0.12.3] - 2026-12-12
 
 ### Added

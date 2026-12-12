@@ -26,6 +26,20 @@ describe("the word rules lean private", () => {
     expect(suggestClass("picksbyevent deploy: the publisher copies the build every 15 minutes.").cls).toBe("business");
     expect(suggestClass("The client wants the WordPress page moved before Friday.").cls).toBe("business");
   });
+  it("anything that mentions credentials is never given a class, whatever else it is about", () => {
+    for (const t of [
+      "canweb2 server access: FTP creds, Cloudflare zones, GitHub backup",
+      "The API key for the picks deploy lives in the VPS .env file",
+      "VPS SSH: the key is kalshi-bots-key.pem",
+      "Client WordPress login details are in the vault; password rotated in June",
+    ]) expect(suggestClass(t).cls, t).toBe("");
+  });
+  it("catches more private words", () => {
+    expect(suggestClass("He is doing this for his son.").cls).toBe("family");
+    expect(["family", "legal"]).toContain(suggestClass("The site work paused after the divorce filing.").cls);
+    expect(suggestClass("A police report was filed about the stolen sign.").cls).toBe("legal");
+    expect(suggestClass("Hospital visit moved the client call.").cls).toBe("personal");
+  });
   it("what matches nothing stays unclassified", () => {
     expect(suggestClass("He likes plain sentences with concrete detail.").cls).toBe("");
     expect(suggestClass("").cls).toBe("");
