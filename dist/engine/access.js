@@ -1,0 +1,71 @@
+/**
+ * Who may read what (Sould 1.0 shared memory).
+ *
+ * The memory holds a business, a family, a court case and a bank balance in one graph. When
+ * more than one model reads it, and one of them reaches it from outside the machine, the owner
+ * decides what each one sees. This file is that decision in code form.
+ *
+ * Every memory may carry a privacy class. The owner's policy file (~/.sould/access.json) says
+ * which classes each agent may read. Defaults, used when the file says nothing about an agent:
+ *   - claude-code and codex run on the owner's machine and read everything, as before.
+ *   - any other agent (one that arrives over the network, such as ChatGPT) reads only records
+ *     classed general or business, and nothing that has no class yet. A record nobody has
+ *     classified is not assumed to be safe to share.
+ *
+ * The check is applied where results leave the daemon, so it holds whatever the search did.
+ */
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+export const PRIVACY_CLASSES = ["general", "business", "personal", "family", "legal", "financial"];
+/** Agents that run on the owner's machine with the owner's own file access. */
+export const LOCAL_AGENTS = new Set(["claude-code", "codex"]);
+const REMOTE_DEFAULT = ["general", "business"];
+/** The tools an agent without full access may call. Each one applies the access check itself. */
+export const RESTRICTED_AGENT_TOOLS = new Set(["recall", "record_finding", "import_memories", "supersede", "desk"]);
+export function cleanPrivacy(v) {
+    const s = typeof v === "string" ? v.trim().toLowerCase() : "";
+    return PRIVACY_CLASSES.includes(s) ? s : "";
+}
+let cache = null;
+/** @internal test hook */
+export function _resetAccessCache() { cache = null; }
+export function loadPolicy(now = Date.now()) {
+    if (cache && now - cache.at < 30_000)
+        return cache.policy;
+    let policy = {};
+    try {
+        const file = process.env.SOULD_ACCESS_FILE ?? join(homedir(), ".sould", "access.json");
+        const parsed = JSON.parse(readFileSync(file, "utf8"));
+        if (parsed && typeof parsed === "object")
+            policy = parsed;
+    }
+    catch { /* no file, or unreadable: the defaults apply */ }
+    cache = { at: now, policy };
+    return policy;
+}
+export function accessFor(agent, policy = loadPolicy()) {
+    const rule = policy.agents?.[agent];
+    if (rule && Array.isArray(rule.classes)) {
+        if (rule.classes.includes("*"))
+            return { all: true, classes: new Set(PRIVACY_CLASSES), unclassified: true };
+        return {
+            all: false,
+            classes: new Set(rule.classes.map((c) => cleanPrivacy(c)).filter(Boolean)),
+            unclassified: rule.unclassified === true,
+        };
+    }
+    // No rule. An agent with no name is a pre-1.0 Claude Code relay: local, as it always was.
+    if (!agent || LOCAL_AGENTS.has(agent))
+        return { all: true, classes: new Set(PRIVACY_CLASSES), unclassified: true };
+    return { all: false, classes: new Set(REMOTE_DEFAULT), unclassified: false };
+}
+/** May an agent with this access read a record of this privacy class ("" = not classified)? */
+export function mayRead(access, privacy) {
+    if (access.all)
+        return true;
+    const p = cleanPrivacy(privacy);
+    if (!p)
+        return access.unclassified;
+    return access.classes.has(p);
+}

@@ -45,6 +45,11 @@ export async function handleSupersede(
     oldText,
     importance,
     sessionId: session.sessionId,
+    provenance: session.agent
+      ? { author: session.agent, authorModel: session.agentModel || undefined,
+          verified: args.verified === true, evidence: typeof args.evidence === "string" ? args.evidence.slice(0, 2000) : undefined,
+          charlesConfirmed: args.charles_confirmed === true }
+      : undefined,
   });
 
   const correctionMemId = result.id;
@@ -54,6 +59,7 @@ export async function handleSupersede(
 
   const superseded = result.supersededIds?.length ?? 0;
   const skipped = result.skippedByGuard ?? [];
+  const disputed = result.disputedIds ?? [];
   return {
     content: [{
       type: "text",
@@ -66,7 +72,12 @@ export async function handleSupersede(
         // guard excluded — verify nothing legitimate was skipped; if one IS the
         // intended target, re-run with old_text matching its content exactly.
         ...(skipped.length > 0 ? { skipped_by_guard: skipped } : {}),
-        message: superseded === 0
+        // 1.0: records another agent wrote are never replaced by this call. They stay,
+        // marked disputed beside this correction, until that author agrees or Charles decides.
+        ...(disputed.length > 0 ? { disputed_ids: disputed } : {}),
+        message: disputed.length > 0
+          ? `Kept as a dispute, not replaced: ${disputed.length} record(s) were written by another agent. Both versions now recall as disputed. Settle it on the desk (post a review for the other agent) or re-run with charles_confirmed=true and his words as evidence.`
+          : superseded === 0
           ? (skipped.length > 0
             ? "No target superseded: the only candidates above threshold were long-form items that merely reference the old_text (see skipped_by_guard). If one is the real target, re-run with old_text matching its content exactly."
             : "Correction stored but no concepts matched the old text above threshold — consider rephrasing the old_text to better match existing concept content.")

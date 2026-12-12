@@ -3,6 +3,8 @@
  * Ported from souldbrain with SurrealStore/EmbeddingService injection.
  */
 
+import { accessFor, mayRead } from "../access.js";
+import type { ProvenanceRow } from "../surreal.js";
 import { Type } from "@sinclair/typebox";
 import type { GlobalPluginState, SessionState } from "../state.js";
 import { findRelevantSkills, formatSkillContext } from "../skills.js";
@@ -204,17 +206,39 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
         const primary = (crossRan ? [...reranked].sort((a, b) => b.finalScore - a.finalScore) : reranked)
           .slice(0, maxResults);
         const primaryIds = new Set(primary.map(r => r.id));
-        const neighborList = neighbors.filter(n => !primaryIds.has(n.id)).slice(0, 5);
-        const all = primary;
-
-        if (all.length === 0) {
-          return { content: [{ type: "text" as const, text: `No memories found matching "${params.query}".` }], details: null };
-        }
+        let neighborList = neighbors.filter(n => !primaryIds.has(n.id)).slice(0, 5);
+        let all = primary;
 
         // 1.0 authorship: say who wrote a memory and whether it was checked, so a reader
         // can tell one model's assumption from a verified fact.
-        let prov = new Map<string, { author?: string; author_model?: string; verify_status?: string }>();
-        try { prov = await store.getProvenance(all.map((r) => String(r.id))); } catch { /* display only */ }
+        let prov = new Map<string, ProvenanceRow>();
+        let provRead = true;
+        try { prov = await store.getProvenance(all.map((r) => String(r.id))); } catch { provRead = false; }
+
+        // 1.0 access: an agent the owner has not given full access gets only memories whose
+        // privacy class its policy allows. Conversation turns, files, concepts and graph
+        // neighbours carry no class, so they are not handed over at all. If the classes
+        // could not be read, nothing is handed over: not knowing is not a yes.
+        const access = accessFor(session.agent);
+        let withheld = 0;
+        if (!access.all) {
+          const before = all.length;
+          all = provRead
+            ? all.filter((r) => {
+                if (r.table !== "memory") return false;
+                const p = prov.get(String(r.id));
+                // An agent always reads back what it wrote itself.
+                return p?.author === session.agent || mayRead(access, p?.privacy);
+              })
+            : [];
+          withheld = before - all.length;
+          neighborList = [];
+        }
+
+        if (all.length === 0) {
+          const why = withheld > 0 ? ` ${withheld} result(s) exist but are outside what the owner's access policy lets ${session.agent} read.` : "";
+          return { content: [{ type: "text" as const, text: `No memories found matching "${params.query}".${why}` }], details: null };
+        }
 
         const formatted = all.map((r, i) => {
           const tag = r.table === "turn" ? `[${r.role ?? "turn"}]`
@@ -224,7 +248,11 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
           const score = ` score:${r.finalScore.toFixed(2)}`;
           const via = aliasOf.has(String(r.id)) ? ` (via alias: ${aliasOf.get(String(r.id))})` : "";
           const p = prov.get(String(r.id));
-          const by = p?.author ? ` by:${p.author}${p.author_model ? "/" + p.author_model : ""} ${p.verify_status ?? "assumed"}` : "";
+          const by = p?.author
+            ? ` by:${p.author}${p.author_model ? "/" + p.author_model : ""} ${p.verify_status ?? "assumed"}`
+              + (p.charles_confirmed ? " charles-confirmed" : "")
+              + (p.origin_source ? ` from:${p.origin_source}${p.original_date ? " " + String(p.original_date).slice(0, 10) : ""}` : "")
+            : (p?.verify_status === "disputed" ? " disputed" : "");
           return `${i + 1}. ${tag}${time}${score}${by}${via}\n   ${stripStructuralTags((r.text ?? "").slice(0, 300))}`;
         }).join("\n\n");
 

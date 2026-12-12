@@ -1892,13 +1892,17 @@ export class SurrealStore {
         return String(rows[0]?.id ?? "");
     }
     /**
-     * 1.0 authorship. Writes author / author_model / verify_status / evidence on a memory or
-     * concept row, but only where the row has no author yet: the first writer keeps authorship
-     * when a second model re-saves the same text. verify_status is "verified" when the writer
-     * says it checked the claim itself, "assumed" otherwise.
+     * 1.0 authorship. Writes who wrote a memory or concept row and what it rests on, but only
+     * where the row has no author yet: the first writer keeps authorship when a second model
+     * re-saves the same text. verify_status is "verified" when the writer says it checked the
+     * claim itself, "assumed" otherwise. The privacy class is the one field a later writer may
+     * fill in on a row that has none, because classifying is not authorship.
      */
     async stampProvenance(id, p) {
         assertRecordId(id);
+        if (p.privacy) {
+            await this.queryExec(`UPDATE ${id} SET privacy = $privacy WHERE privacy IS NONE`, { privacy: p.privacy });
+        }
         const author = (p.author ?? "").trim();
         if (!author)
             return;
@@ -1914,22 +1918,52 @@ export class SurrealStore {
         }
         if (p.verified === true)
             set.push("last_verified = time::now()");
+        if (p.source) {
+            set.push("origin_source = $source");
+            bind.source = p.source.slice(0, 200);
+        }
+        if (p.originalDate) {
+            set.push("original_date = $odate");
+            bind.odate = p.originalDate.slice(0, 40);
+        }
+        if (p.imported)
+            set.push("imported_at = time::now()");
+        if (typeof p.confidence === "number" && Number.isFinite(p.confidence)) {
+            set.push("contributor_confidence = $conf");
+            bind.conf = Math.min(1, Math.max(0, p.confidence));
+        }
+        if (p.charlesConfirmed === true)
+            set.push("charles_confirmed = true");
         await this.queryExec(`UPDATE ${id} SET ${set.join(", ")} WHERE author IS NONE`, bind);
     }
-    /** 1.0 authorship: author fields for a handful of rows, for display in recall and for
-     *  reporting what a row carries after a save. Rows with no author are left out. */
+    /** 1.0 authorship: author fields for a handful of rows, for display in recall, for the
+     *  access check, and for reporting what a row carries after a save. Rows that carry none
+     *  of these fields are left out. */
     async getProvenance(ids) {
         const out = new Map();
         for (const id of ids.filter((i) => /^(memory|concept):/.test(i))) {
             try {
                 assertRecordId(id);
-                const rows = await this.queryFirst(`SELECT author, author_model, verify_status FROM ${id}`);
-                if (rows[0]?.author)
-                    out.set(id, rows[0]);
+                const rows = await this.queryFirst(`SELECT author, author_model, verify_status, privacy, origin_source, original_date, imported_at, charles_confirmed, contributor_confidence FROM ${id}`);
+                const r = rows[0];
+                if (r && (r.author || r.privacy || r.verify_status))
+                    out.set(id, r);
             }
             catch { /* display only */ }
         }
         return out;
+    }
+    /**
+     * 1.0 conflict rule: two records that disagree, written by different authors, are both kept.
+     * Each is marked disputed and they are tied by a contradicts edge, so either one recalls
+     * with the fact that it is contested. Nothing is retired and nothing loses rank.
+     */
+    async markDisputed(newId, oldId) {
+        assertRecordId(newId);
+        assertRecordId(oldId);
+        await this.queryExec(`UPDATE ${newId} SET verify_status = 'disputed', disputed_with = $other`, { other: oldId });
+        await this.queryExec(`UPDATE ${oldId} SET verify_status = 'disputed', disputed_with = $other`, { other: newId });
+        await this.relate(newId, "contradicts", oldId);
     }
     async createMonologue(sessionId, category, content, embedding) {
         // Exact-content dedup on write, mirroring createMemory above. The daemon

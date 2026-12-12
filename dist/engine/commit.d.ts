@@ -97,6 +97,19 @@ export interface Provenance {
     authorModel?: string;
     verified?: boolean;
     evidence?: string;
+    /** Where the knowledge came from when it was not this session: "chatgpt-memory",
+     *  "chatgpt-export", a file name. Absent for something learned in the session. */
+    source?: string;
+    /** When it was first known, if the source says (ISO date). The import date is separate. */
+    originalDate?: string;
+    /** True when this arrived through an import and not from live work. */
+    imported?: boolean;
+    /** The contributor's own confidence, 0 to 1. */
+    confidence?: number;
+    /** True only when Charles himself confirmed it. */
+    charlesConfirmed?: boolean;
+    /** general, business, personal, family, legal, financial. Decides who may read it. */
+    privacy?: string;
 }
 export interface CommitArtifactData {
     kind: "artifact";
@@ -270,6 +283,8 @@ export interface CommitSkillData {
 }
 export interface CommitCorrectionData {
     kind: "correction";
+    /** 1.0: who is correcting. Decides whether a target is replaced or kept as a dispute. */
+    provenance?: Provenance;
     /** The new (correct) text. Stored as the memory's text and used as the
      *  default embedding target. */
     text: string;
@@ -335,6 +350,8 @@ export interface CommitResult {
         score: number;
         reason: string;
     }>;
+    /** 1.0: targets written by a different agent, kept beside the correction as a dispute. */
+    disputedIds?: string[];
 }
 export declare function commitKnowledge(deps: CommitDeps, data: CommitData): Promise<CommitResult>;
 /**

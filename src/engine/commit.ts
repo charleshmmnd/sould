@@ -112,6 +112,19 @@ export interface Provenance {
   authorModel?: string;
   verified?: boolean;
   evidence?: string;
+  /** Where the knowledge came from when it was not this session: "chatgpt-memory",
+   *  "chatgpt-export", a file name. Absent for something learned in the session. */
+  source?: string;
+  /** When it was first known, if the source says (ISO date). The import date is separate. */
+  originalDate?: string;
+  /** True when this arrived through an import and not from live work. */
+  imported?: boolean;
+  /** The contributor's own confidence, 0 to 1. */
+  confidence?: number;
+  /** True only when Charles himself confirmed it. */
+  charlesConfirmed?: boolean;
+  /** general, business, personal, family, legal, financial. Decides who may read it. */
+  privacy?: string;
 }
 
 export interface CommitArtifactData {
@@ -310,6 +323,8 @@ export interface CommitSkillData {
 
 export interface CommitCorrectionData {
   kind: "correction";
+  /** 1.0: who is correcting. Decides whether a target is replaced or kept as a dispute. */
+  provenance?: Provenance;
 
   // ── Required ───────────────────────────────────────────────────────────
   /** The new (correct) text. Stored as the memory's text and used as the
@@ -380,6 +395,8 @@ export interface CommitResult {
    *  excluded by the long-body collateral guard. Surfaced so callers can
    *  verify the guard didn't skip a legitimate target (dry-run-lite). */
   skippedByGuard?: Array<{ id: string; kind: "concept" | "memory"; score: number; reason: string }>;
+  /** 1.0: targets written by a different agent, kept beside the correction as a dispute. */
+  disputedIds?: string[];
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────
@@ -1156,7 +1173,13 @@ async function commitCorrection(
     return { id: "", edges: 0, supersededIds: [], decayApplied: [] };
   }
 
+  if (data.provenance) {
+    try { await store.stampProvenance(memoryId, data.provenance); }
+    catch (e) { swallow.warn(`${logTag}:provenance`, e); }
+  }
+
   let edges = memResult.edges;
+  const disputedIds: string[] = [];
   const supersededIds: string[] = [];
   const decayApplied: Array<{ id: string; oldStability: number; newStability: number }> = [];
   const skippedByGuard: Array<{ id: string; kind: "concept" | "memory"; score: number; reason: string }> = [];
@@ -1269,6 +1292,30 @@ async function commitCorrection(
     return { id: memoryId, edges, supersededIds, decayApplied, skippedByGuard };
   }
 
+  // 2b. One model does not overwrite another's record (1.0). When the correction comes from a
+  //     named agent and the target was written by someone else, the two are kept side by
+  //     side as a dispute: neither is retired, both say so on recall, and it is settled by
+  //     the other author agreeing or by Charles. Records from before authorship existed were
+  //     written through Claude Code. A correction Charles confirmed himself goes through.
+  const corrector = data.provenance?.author ?? "";
+  if (corrector && data.provenance?.charlesConfirmed !== true) {
+    const owners = await store.getProvenance(targets.filter((t) => t.kind === "memory").map((t) => t.id)).catch(() => new Map());
+    const kept: typeof targets = [];
+    for (const t of targets) {
+      const owner = t.kind === "memory" ? (owners.get(t.id)?.author ?? "claude-code") : "claude-code";
+      if (owner === corrector) { kept.push(t); continue; }
+      if (t.kind === "memory") {
+        try { await store.markDisputed(memoryId, t.id); disputedIds.push(t.id); edges++; }
+        catch (e) { swallow.warn(`${logTag}:dispute`, e); }
+      }
+      skippedByGuard.push({ id: t.id, kind: t.kind, score: 1,
+        reason: `written by ${owner}, corrected by ${corrector}: kept as a dispute, not replaced` });
+    }
+    targets.length = 0;
+    targets.push(...kept);
+    if (targets.length === 0) return { id: memoryId, edges, supersededIds, decayApplied, skippedByGuard, disputedIds };
+  }
+
   // 3. For each target: relate supersedes, decay (if enabled), record.
   for (const target of targets) {
     // Belt-and-suspenders against the 7 historical self-edges. The candidate
@@ -1328,7 +1375,7 @@ async function commitCorrection(
     }
   }
 
-  return { id: memoryId, edges, supersededIds, decayApplied, skippedByGuard };
+  return { id: memoryId, edges, supersededIds, decayApplied, skippedByGuard, disputedIds };
 }
 
 // Inline assertion to avoid the cross-import; mirrors src/engine/surreal.ts's

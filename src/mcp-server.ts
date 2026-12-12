@@ -48,6 +48,7 @@ import { handleCreateSkill } from "./tools/create-skill.js";
 import { handleGetSkillBody } from "./tools/get-skill-body.js";
 import { handleUpdateSkill } from "./tools/update-skill.js";
 import { handleDesk } from "./tools/desk.js";
+import { handleImportMemories } from "./tools/import-memories.js";
 import { handleResources } from "./tools/resources.js";
 import { resolveAgentIdentity } from "./shared/agent-identity.js";
 import { log } from "./engine/log.js";
@@ -238,7 +239,7 @@ const TOOLS = [
       properties: {
         finding_type: {
           type: "string",
-          enum: ["decision", "correction", "preference", "fact"],
+          enum: ["decision", "correction", "preference", "fact", "inference"],
           description: "decision = choice-with-rationale; correction = user corrected a belief; preference = user workflow signal; fact = technical knowledge",
         },
         text: { type: "string", description: "The finding itself — specific, standalone, useful when recalled in isolation" },
@@ -246,6 +247,11 @@ const TOOLS = [
         importance: { type: "number", description: "1-10. Defaults to type-appropriate: correction=9, decision=7, preference=7, fact=6" },
         verified: { type: "boolean", description: "true only if you checked this yourself in this session (ran it, read the file, or the user said it). Leave out for anything passed on or inferred: it is stored as assumed." },
         evidence: { type: "string", description: "What the claim rests on: the command and its result, the file, or the user's own words. Short." },
+        source: { type: "string", description: "Where this knowledge comes from when it was not learned in this session, for example chatgpt-memory or a file name." },
+        original_date: { type: "string", description: "When it was first known, if the source says (YYYY-MM-DD)." },
+        confidence: { type: "number", description: "Your own confidence in it, 0 to 1." },
+        charles_confirmed: { type: "boolean", description: "true only if Charles himself confirmed it. Put his words in evidence." },
+        privacy: { type: "string", enum: ["general", "business", "personal", "family", "legal", "financial"], description: "Who may read it is decided by this class. Use family, legal or financial for anything about his son, the custody case, or money he owes or holds." },
       },
       required: ["finding_type", "text"],
     },
@@ -284,6 +290,9 @@ const TOOLS = [
         old_text: { type: "string", description: "The stale belief — phrase it similarly to how the concept was originally saved for best match" },
         new_text: { type: "string", description: "The corrected understanding" },
         importance: { type: "number", description: "Importance of the correction memory (1-10, default 9)" },
+        verified: { type: "boolean", description: "true only if you checked the new understanding yourself in this session." },
+        evidence: { type: "string", description: "What the correction rests on." },
+        charles_confirmed: { type: "boolean", description: "true only if Charles himself said the old belief is wrong. Without it, a record written by another agent is not replaced: both are kept and marked disputed." },
       },
       required: ["old_text", "new_text"],
     },
@@ -346,6 +355,35 @@ const TOOLS = [
         surface_hours: { type: "array", items: { type: "integer" }, description: "Optional [from, to) local-hour window for the routine flag, e.g. [5, 12] for mornings. Omit for any hour." },
       },
       required: ["name"],
+    },
+  },
+  {
+    name: "import_memories",
+    description: "Contribute knowledge you already hold about Charles, his projects, preferences, reasoning, business goals and creative direction, so it is not lost when another model takes over. Up to 40 items per call. Each item is stored under your name, marked as imported, with its source, original date, your confidence and whether Charles confirmed it. Imported items are never stored as verified and never replace an existing record: where you disagree with something already here, use supersede and both are kept as a dispute.",
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        source: { type: "string", description: "Where this batch comes from, for example chatgpt-memory or chatgpt-export 2026-12. Required unless every item has its own." },
+        items: {
+          type: "array",
+          description: "The items to contribute.",
+          items: {
+            type: "object",
+            properties: {
+              text: { type: "string", description: "One piece of knowledge, complete on its own: who or what, the detail, and the date if it matters." },
+              kind: { type: "string", enum: ["fact", "preference", "decision", "inference", "correction"], description: "fact = something that is so; preference = how he likes things; decision = a choice he made; inference = your own conclusion; correction = something he corrected." },
+              privacy: { type: "string", enum: ["general", "business", "personal", "family", "legal", "financial"], description: "Required." },
+              original_date: { type: "string", description: "When it was first known (YYYY-MM-DD), if known." },
+              confidence: { type: "number", description: "0 to 1." },
+              charles_confirmed: { type: "boolean", description: "true only if Charles himself confirmed it." },
+              evidence: { type: "string", description: "His words, or what it rests on." },
+              source: { type: "string", description: "Overrides the batch source for this item." },
+            },
+            required: ["text", "kind", "privacy"],
+          },
+        },
+      },
+      required: ["items"],
     },
   },
   {
@@ -462,6 +500,8 @@ async function handleToolCall(
         return await handleGetSkillBody(globalState, session, args);
       case "update_skill":
         return await handleUpdateSkill(globalState, session, args);
+      case "import_memories":
+        return await handleImportMemories(globalState, session, args);
       case "desk":
         return await handleDesk(globalState, session, args);
       case "resources":

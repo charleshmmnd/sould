@@ -20,14 +20,33 @@
 import type { GlobalPluginState, SessionState } from "../engine/state.js";
 import { commitKnowledge } from "../engine/commit.js";
 import { stripStructuralTags } from "../engine/sanitize.js";
+import { cleanPrivacy } from "../engine/access.js";
+import type { ProvenanceRow } from "../engine/surreal.js";
+import type { Provenance } from "../engine/commit.js";
 
-type FindingType = "decision" | "correction" | "preference" | "fact";
+/** The contribution fields shared by record_finding and import_memories. */
+export function readContribution(args: Record<string, unknown>): Partial<Provenance> {
+  const out: Partial<Provenance> = {};
+  const source = typeof args.source === "string" ? stripStructuralTags(args.source.trim()).slice(0, 200) : "";
+  if (source) out.source = source;
+  const od = typeof args.original_date === "string" ? args.original_date.trim() : "";
+  if (/^\d{4}(-\d{2}(-\d{2})?)?/.test(od)) out.originalDate = od.slice(0, 25);
+  if (typeof args.confidence === "number" && Number.isFinite(args.confidence)) out.confidence = Math.min(1, Math.max(0, args.confidence));
+  if (args.charles_confirmed === true) out.charlesConfirmed = true;
+  const privacy = cleanPrivacy(args.privacy);
+  if (privacy) out.privacy = privacy;
+  return out;
+}
+
+type FindingType = "decision" | "correction" | "preference" | "fact" | "inference";
+const FINDING_TYPES: readonly string[] = ["decision", "correction", "preference", "fact", "inference"];
 
 const DEFAULT_IMPORTANCE: Record<FindingType, number> = {
   correction: 9,  // highest signal — user correcting the bot
   decision: 7,    // structural choice worth preserving
   preference: 7,  // workflow/style signal
   fact: 6,        // technical knowledge, lower than active guidance
+  inference: 5,   // a conclusion the writer drew; never stored as verified
 };
 
 export async function handleRecordFinding(
@@ -42,14 +61,16 @@ export async function handleRecordFinding(
   // 1.0 authorship: `verified: true` means the writer checked this itself this session and
   // `evidence` says how (the command, file, or the person's own words). Left out, the record
   // is stored as assumed.
-  const verified = args.verified === true;
+  // An inference is a conclusion, so it is never stored as verified, whatever the caller says.
+  const verified = args.verified === true && findingType !== "inference";
   const evidence = typeof args.evidence === "string" ? stripStructuralTags(args.evidence.trim()) : "";
+  const extra = readContribution(args);
 
-  if (!findingType || !["decision", "correction", "preference", "fact"].includes(findingType)) {
+  if (!findingType || !FINDING_TYPES.includes(findingType)) {
     return {
       content: [{
         type: "text",
-        text: 'Error: `finding_type` must be one of "decision", "correction", "preference", or "fact".',
+        text: 'Error: `finding_type` must be one of "decision", "correction", "preference", "fact", or "inference".',
       }],
     };
   }
@@ -81,14 +102,14 @@ export async function handleRecordFinding(
       category: findingType,
       sessionId: session.sessionId,
       provenance: session.agent
-        ? { author: session.agent, authorModel: session.agentModel || undefined, verified, evidence: evidence || undefined }
-        : undefined,
+        ? { author: session.agent, authorModel: session.agentModel || undefined, verified, evidence: evidence || undefined, ...extra }
+        : (extra.privacy ? { privacy: extra.privacy } : undefined),
     },
   );
 
   // Report what the row actually carries: on a re-save of identical text the first writer
   // keeps authorship, and the caller should see that rather than its own name.
-  let stamped: { author?: string; author_model?: string; verify_status?: string } = {};
+  let stamped: ProvenanceRow = {};
   if (id && session.agent) {
     try { stamped = (await state.store.getProvenance([id])).get(id) ?? {}; } catch { /* report only */ }
   }
@@ -103,6 +124,8 @@ export async function handleRecordFinding(
         author: stamped.author ?? null,
         author_model: stamped.author_model ?? null,
         verify_status: stamped.verify_status ?? null,
+        privacy: stamped.privacy ?? null,
+        charles_confirmed: stamped.charles_confirmed === true,
         edges_created: edges,
         stored_text_preview: storedText.slice(0, 160) + (storedText.length > 160 ? "..." : ""),
       }, null, 2),

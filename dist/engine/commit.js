@@ -740,7 +740,16 @@ async function commitCorrection(deps, data) {
     if (!memoryId) {
         return { id: "", edges: 0, supersededIds: [], decayApplied: [] };
     }
+    if (data.provenance) {
+        try {
+            await store.stampProvenance(memoryId, data.provenance);
+        }
+        catch (e) {
+            swallow.warn(`${logTag}:provenance`, e);
+        }
+    }
     let edges = memResult.edges;
+    const disputedIds = [];
     const supersededIds = [];
     const decayApplied = [];
     const skippedByGuard = [];
@@ -838,6 +847,39 @@ async function commitCorrection(deps, data) {
         swallow.warn(`${logTag}:no_target`, new Error(`oldText="${(data.oldText ?? "").slice(0, 80)}" did not resolve to any concept/memory above threshold ${COMMIT_SUPERSEDE_THRESHOLD}`));
         return { id: memoryId, edges, supersededIds, decayApplied, skippedByGuard };
     }
+    // 2b. One model does not overwrite another's record (1.0). When the correction comes from a
+    //     named agent and the target was written by someone else, the two are kept side by
+    //     side as a dispute: neither is retired, both say so on recall, and it is settled by
+    //     the other author agreeing or by Charles. Records from before authorship existed were
+    //     written through Claude Code. A correction Charles confirmed himself goes through.
+    const corrector = data.provenance?.author ?? "";
+    if (corrector && data.provenance?.charlesConfirmed !== true) {
+        const owners = await store.getProvenance(targets.filter((t) => t.kind === "memory").map((t) => t.id)).catch(() => new Map());
+        const kept = [];
+        for (const t of targets) {
+            const owner = t.kind === "memory" ? (owners.get(t.id)?.author ?? "claude-code") : "claude-code";
+            if (owner === corrector) {
+                kept.push(t);
+                continue;
+            }
+            if (t.kind === "memory") {
+                try {
+                    await store.markDisputed(memoryId, t.id);
+                    disputedIds.push(t.id);
+                    edges++;
+                }
+                catch (e) {
+                    swallow.warn(`${logTag}:dispute`, e);
+                }
+            }
+            skippedByGuard.push({ id: t.id, kind: t.kind, score: 1,
+                reason: `written by ${owner}, corrected by ${corrector}: kept as a dispute, not replaced` });
+        }
+        targets.length = 0;
+        targets.push(...kept);
+        if (targets.length === 0)
+            return { id: memoryId, edges, supersededIds, decayApplied, skippedByGuard, disputedIds };
+    }
     // 3. For each target: relate supersedes, decay (if enabled), record.
     for (const target of targets) {
         // Belt-and-suspenders against the 7 historical self-edges. The candidate
@@ -898,7 +940,7 @@ async function commitCorrection(deps, data) {
             }
         }
     }
-    return { id: memoryId, edges, supersededIds, decayApplied, skippedByGuard };
+    return { id: memoryId, edges, supersededIds, decayApplied, skippedByGuard, disputedIds };
 }
 // Inline assertion to avoid the cross-import; mirrors src/engine/surreal.ts's
 // assertRecordId but kept here so commit.ts doesn't acquire a new surreal

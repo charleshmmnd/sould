@@ -17,6 +17,9 @@
  * Every write auto-seals about_concept edges via commitKnowledge.
  */
 import type { GlobalPluginState, SessionState } from "../engine/state.js";
+import type { Provenance } from "../engine/commit.js";
+/** The contribution fields shared by record_finding and import_memories. */
+export declare function readContribution(args: Record<string, unknown>): Partial<Provenance>;
 export declare function handleRecordFinding(state: GlobalPluginState, session: SessionState, args: Record<string, unknown>): Promise<{
     content: Array<{
         type: "text";

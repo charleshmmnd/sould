@@ -229,7 +229,7 @@ export declare const MCP_TOOLS: readonly [{
         readonly properties: {
             readonly finding_type: {
                 readonly type: "string";
-                readonly enum: readonly ["decision", "correction", "preference", "fact"];
+                readonly enum: readonly ["decision", "correction", "preference", "fact", "inference"];
                 readonly description: "decision = choice-with-rationale; correction = user corrected a belief; preference = user workflow signal; fact = technical knowledge";
             };
             readonly text: {
@@ -251,6 +251,27 @@ export declare const MCP_TOOLS: readonly [{
             readonly evidence: {
                 readonly type: "string";
                 readonly description: "What the claim rests on: the command and its result, the file, or the user's own words. Short.";
+            };
+            readonly source: {
+                readonly type: "string";
+                readonly description: "Where this knowledge comes from when it was not learned in this session, for example chatgpt-memory or a file name.";
+            };
+            readonly original_date: {
+                readonly type: "string";
+                readonly description: "When it was first known, if the source says (YYYY-MM-DD).";
+            };
+            readonly confidence: {
+                readonly type: "number";
+                readonly description: "Your own confidence in it, 0 to 1.";
+            };
+            readonly charles_confirmed: {
+                readonly type: "boolean";
+                readonly description: "true only if Charles himself confirmed it. Put his words in evidence.";
+            };
+            readonly privacy: {
+                readonly type: "string";
+                readonly enum: readonly ["general", "business", "personal", "family", "legal", "financial"];
+                readonly description: "Who may read it is decided by this class. Use family, legal or financial for anything about his son, the custody case, or money he owes or holds.";
             };
         };
         readonly required: readonly ["finding_type", "text"];
@@ -316,6 +337,18 @@ export declare const MCP_TOOLS: readonly [{
             readonly importance: {
                 readonly type: "number";
                 readonly description: "Importance of the correction memory (1-10, default 9)";
+            };
+            readonly verified: {
+                readonly type: "boolean";
+                readonly description: "true only if you checked the new understanding yourself in this session.";
+            };
+            readonly evidence: {
+                readonly type: "string";
+                readonly description: "What the correction rests on.";
+            };
+            readonly charles_confirmed: {
+                readonly type: "boolean";
+                readonly description: "true only if Charles himself said the old belief is wrong. Without it, a record written by another agent is not replaced: both are kept and marked disputed.";
             };
         };
         readonly required: readonly ["old_text", "new_text"];
@@ -442,6 +475,63 @@ export declare const MCP_TOOLS: readonly [{
             };
         };
         readonly required: readonly ["name"];
+    };
+}, {
+    readonly name: "import_memories";
+    readonly description: "Contribute knowledge you already hold about Charles, his projects, preferences, reasoning, business goals and creative direction, so it is not lost when another model takes over. Up to 40 items per call. Each item is stored under your name, marked as imported, with its source, original date, your confidence and whether Charles confirmed it. Imported items are never stored as verified and never replace an existing record: where you disagree with something already here, use supersede and both are kept as a dispute.";
+    readonly inputSchema: {
+        readonly type: "object";
+        readonly properties: {
+            readonly source: {
+                readonly type: "string";
+                readonly description: "Where this batch comes from, for example chatgpt-memory or chatgpt-export 2026-12. Required unless every item has its own.";
+            };
+            readonly items: {
+                readonly type: "array";
+                readonly description: "The items to contribute.";
+                readonly items: {
+                    readonly type: "object";
+                    readonly properties: {
+                        readonly text: {
+                            readonly type: "string";
+                            readonly description: "One piece of knowledge, complete on its own: who or what, the detail, and the date if it matters.";
+                        };
+                        readonly kind: {
+                            readonly type: "string";
+                            readonly enum: readonly ["fact", "preference", "decision", "inference", "correction"];
+                            readonly description: "fact = something that is so; preference = how he likes things; decision = a choice he made; inference = your own conclusion; correction = something he corrected.";
+                        };
+                        readonly privacy: {
+                            readonly type: "string";
+                            readonly enum: readonly ["general", "business", "personal", "family", "legal", "financial"];
+                            readonly description: "Required.";
+                        };
+                        readonly original_date: {
+                            readonly type: "string";
+                            readonly description: "When it was first known (YYYY-MM-DD), if known.";
+                        };
+                        readonly confidence: {
+                            readonly type: "number";
+                            readonly description: "0 to 1.";
+                        };
+                        readonly charles_confirmed: {
+                            readonly type: "boolean";
+                            readonly description: "true only if Charles himself confirmed it.";
+                        };
+                        readonly evidence: {
+                            readonly type: "string";
+                            readonly description: "His words, or what it rests on.";
+                        };
+                        readonly source: {
+                            readonly type: "string";
+                            readonly description: "Overrides the batch source for this item.";
+                        };
+                    };
+                    readonly required: readonly ["text", "kind", "privacy"];
+                };
+            };
+        };
+        readonly required: readonly ["items"];
     };
 }, {
     readonly name: "desk";

@@ -137,6 +137,11 @@ export async function deskList(store: DeskStore, actor: DeskActor, args: Record<
     where.push("((author != $me AND (to IS NONE OR to = $me)) OR owner = $me)");
     bind.me = needActor(actor);
   }
+  if (typeof args.restricted_to === "string" && args.restricted_to) {
+    // An agent without full access: only items left for it by name, or written by it.
+    where.push("(to = $only OR author = $only)");
+    bind.only = args.restricted_to;
+  }
   const rows = await store.queryFirst<Record<string, unknown>>(
     `SELECT * FROM desk_item ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC LIMIT ${LIST_MAX}`, bind);
   return rows.map(normalize);

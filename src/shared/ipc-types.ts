@@ -115,6 +115,7 @@ export const IPC_METHODS = [
   "tool.createSkill",
   "tool.getSkillBody",
   "tool.desk",
+  "tool.importMemories",
   "tool.resources",
   "tool.updateSkill",
 

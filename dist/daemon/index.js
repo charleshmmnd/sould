@@ -49,6 +49,8 @@ import { handleSupersede } from "../tools/supersede.js";
 import { handleRecordRetrievalFeedback } from "../tools/record-retrieval-feedback.js";
 import { handleRecordFinding } from "../tools/record-finding.js";
 import { handleDesk } from "../tools/desk.js";
+import { handleImportMemories } from "../tools/import-memories.js";
+import { accessFor, RESTRICTED_AGENT_TOOLS } from "../engine/access.js";
 import { handleResources } from "../tools/resources.js";
 import { cleanIdentityToken } from "../shared/agent-identity.js";
 import { handleClusterScan } from "../tools/cluster-scan.js";
@@ -1063,6 +1065,12 @@ async function main() {
             const whichModel = cleanIdentityToken(env?.model);
             if (whichModel)
                 session.agentModel = whichModel;
+            // 1.0 access: an agent without full access gets the shared-memory tools only. The rest
+            // (health counts, pending work, skills, directives, graph scans) read across the whole
+            // graph with no privacy class to check against.
+            if (!accessFor(session.agent).all && !RESTRICTED_AGENT_TOOLS.has(handlerName)) {
+                return { content: [{ type: "text", text: `The owner's access policy does not give ${session.agent} the ${handlerName} tool. Available: ${[...RESTRICTED_AGENT_TOOLS].join(", ")}.` }] };
+            }
             // Outer try/catch so handler exceptions surface as tool-result content
             // (which the model can interpret) instead of raw JSON-RPC transport
             // errors. Mirrors the wrapper added to mcp-server.ts handleToolCall.
@@ -1095,6 +1103,7 @@ async function main() {
     server.register("tool.recordRetrievalFeedback", wrapToolHandler(handleRecordRetrievalFeedback, "record_retrieval_feedback"));
     server.register("tool.recordFinding", wrapToolHandler(handleRecordFinding, "record_finding"));
     server.register("tool.desk", wrapToolHandler(handleDesk, "desk"));
+    server.register("tool.importMemories", wrapToolHandler(handleImportMemories, "import_memories"));
     server.register("tool.resources", wrapToolHandler(handleResources, "resources"));
     server.register("tool.clusterScan", wrapToolHandler(handleClusterScan, "cluster_scan"));
     server.register("tool.whatIsMissing", wrapToolHandler(handleWhatIsMissing, "what_is_missing"));

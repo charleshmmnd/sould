@@ -2,6 +2,7 @@
  * desk MCP tool: the shared desk between the models that work on one memory.
  * The rules live in src/engine/desk.ts; this is the tool surface.
  */
+import { accessFor } from "../engine/access.js";
 import { DeskError, deskClaim, deskClose, deskFull, deskLine, deskList, deskPost, deskRead, deskReply, } from "../engine/desk.js";
 const say = (text) => ({ content: [{ type: "text", text }] });
 export async function handleDesk(state, session, args) {
@@ -10,7 +11,20 @@ export async function handleDesk(state, session, args) {
         return say("The memory database is not reachable, so the desk cannot be read or written right now.");
     const actor = { agent: session.agent, model: session.agentModel || undefined };
     const action = String(args.action ?? "list");
+    // 1.0 access: an agent without full access sees only desk items left for it or written by
+    // it. A desk item can quote anything, so the rest of the desk is not its to read.
+    const restricted = !accessFor(session.agent).all;
     try {
+        if (restricted) {
+            if (action === "list")
+                args = { ...args, mine: false, restricted_to: session.agent };
+            else if (action !== "post") {
+                const item = await deskRead(store, args);
+                if (item.author !== session.agent && item.to !== session.agent) {
+                    return say(`Desk: ${item.id} was not left for ${session.agent}.`);
+                }
+            }
+        }
         switch (action) {
             case "post": {
                 const item = await deskPost(store, actor, args);
