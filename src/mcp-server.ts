@@ -659,7 +659,7 @@ async function shutdown(): Promise<void> {
 
 async function main(): Promise<void> {
   const server = new Server(
-    { name: "sould", version: "0.11.0" },
+    { name: "sould", version: "0.12.0" },
     { capabilities: { tools: {} } },
   );
 

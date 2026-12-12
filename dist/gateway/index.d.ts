@@ -21,7 +21,8 @@
 import { GatewayAuth } from "./auth.js";
 /** The first daemon version that applies per-agent access rules. */
 export declare const MIN_DAEMON_VERSION = "0.12.0";
-export declare const GATEWAY_VERSION = "0.12.0";
+/** The installed package version, read from package.json so it never goes stale. */
+export declare const GATEWAY_VERSION: string;
 export declare function versionAtLeast(have: string, need: string): boolean;
 /** The tools a signed-in remote agent is offered, with the hints ChatGPT reads. */
 export declare function gatewayTools(): Array<Record<string, unknown>>;
