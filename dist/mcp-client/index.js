@@ -30,7 +30,7 @@ import { ensureDaemon, resolveTransport } from "./daemon-spawn.js";
 import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
 import { log } from "../engine/log.js";
 import { resolveAgentIdentity } from "../shared/agent-identity.js";
-const CLIENT_VERSION = "0.12.0";
+const CLIENT_VERSION = "0.12.1";
 let ipc = null;
 /** In-flight connect promise — concurrent callers share it so we never
  *  fire two daemon-spawn attempts in parallel (the lock-contention bug

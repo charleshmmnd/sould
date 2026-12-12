@@ -20,7 +20,7 @@
  */
 import { GatewayAuth } from "./auth.js";
 /** The first daemon version that applies per-agent access rules. */
-export declare const MIN_DAEMON_VERSION = "0.12.0";
+export declare const MIN_DAEMON_VERSION: string;
 /** The installed package version, read from package.json so it never goes stale. */
 export declare const GATEWAY_VERSION: string;
 export declare function versionAtLeast(have: string, need: string): boolean;

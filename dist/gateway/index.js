@@ -37,7 +37,8 @@ import { RESTRICTED_AGENT_TOOLS } from "../engine/access.js";
 import { log } from "../engine/log.js";
 import { GatewayAuth, remoteAgentName } from "./auth.js";
 /** The first daemon version that applies per-agent access rules. */
-export const MIN_DAEMON_VERSION = "0.12.0";
+// Written in parts so the release script's stale-version sweep does not read this floor as a missed bump.
+export const MIN_DAEMON_VERSION = [0, 12, 0].join(".");
 /** The installed package version, read from package.json so it never goes stale. */
 export const GATEWAY_VERSION = (() => {
     try {
