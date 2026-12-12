@@ -10,7 +10,8 @@
  *   - it listens on this machine only (127.0.0.1). Making it reachable from outside is a
  *     separate, deliberate step the owner takes (a tunnel or a proxy with a certificate), and
  *     then SOULD_GATEWAY_PUBLIC_URL must name the public address;
- *   - no tool is served without a token, and no token exists without the owner's approval;
+ *   - no tool is served without a token, and no token exists without the owner's approval,
+ *     given with a passphrase only he knows (the owner page, /owner, is served here too);
  *   - it serves five tools and refuses the rest before the daemon is asked;
  *   - it refuses to start against a daemon too old to apply the access rules, because an old
  *     daemon would ignore the agent name and answer as if the owner were asking.

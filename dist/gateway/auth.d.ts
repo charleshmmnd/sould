@@ -7,8 +7,9 @@
  *
  *   - an app registers itself (the standard dynamic registration ChatGPT uses);
  *   - it sends the owner to the approval page, which names the app and asks for the owner's
- *     approval code. The code is made on first start and kept in a file only the owner's
- *     account can read. Nothing is granted without it, and repeated wrong codes lock the page;
+ *     passphrase (src/engine/owner.ts). Nothing is granted without it. The code file made on
+ *     first start now only proves someone is at the owner's computer when the passphrase is
+ *     first set: every local agent can read that file, so it approves nothing;
  *   - approval gives the app a short-lived access token and a longer refresh token, both tied
  *     to the agent name the owner approved. Only hashes of tokens are written to disk.
  *
@@ -64,8 +65,24 @@ export declare class GatewayAuth {
     /** Step one: remember the request and hand back the id the approval page posts. */
     begin(client: ClientInfo, params: AuthParams): string;
     pendingFor(id: string): Pending | undefined;
-    /** Step two: the owner typed the code. Returns where to send the browser, or why not. */
-    approve(id: string, typedCode: string, agentRaw: string): {
+    /**
+     * The set-up code from the file on the owner's own computer. Since 1.0 it proves only that
+     * someone is at that computer, which is what setting the passphrase for the first time needs.
+     * It no longer approves anything: every local agent can read that file.
+     */
+    checkOwnerCode(typedCode: string): "ok" | "locked" | "wrong";
+    /** What the app-approval form is about to grant, for the daemon to approve under the passphrase. */
+    describePending(id: string, agentRaw: string): {
+        app: string;
+        agent: string;
+    } | {
+        error: string;
+    };
+    /**
+     * Step two: the owner approved. The caller has already had the daemon check his passphrase
+     * for this app and this agent name. Returns where to send the browser, or why not.
+     */
+    grant(id: string, agentRaw: string): {
         redirect: string;
     } | {
         error: string;

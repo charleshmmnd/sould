@@ -10,7 +10,8 @@
  *   - it listens on this machine only (127.0.0.1). Making it reachable from outside is a
  *     separate, deliberate step the owner takes (a tunnel or a proxy with a certificate), and
  *     then SOULD_GATEWAY_PUBLIC_URL must name the public address;
- *   - no tool is served without a token, and no token exists without the owner's approval;
+ *   - no tool is served without a token, and no token exists without the owner's approval,
+ *     given with a passphrase only he knows (the owner page, /owner, is served here too);
  *   - it serves five tools and refuses the rest before the daemon is asked;
  *   - it refuses to start against a daemon too old to apply the access rules, because an old
  *     daemon would ignore the agent name and answer as if the owner were asking.
@@ -37,10 +38,11 @@ import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
 import { RESTRICTED_AGENT_TOOLS } from "../engine/access.js";
 import { log } from "../engine/log.js";
 import { GatewayAuth, remoteAgentName, type AuthParams, type ClientInfo } from "./auth.js";
+import { OwnerSessions, deskPage, lockPage, setupPage, type OwnerCall } from "./owner-page.js";
 
 /** The first daemon version that applies per-agent access rules. */
 // Written in parts so the release script's stale-version sweep does not read this floor as a missed bump.
-export const MIN_DAEMON_VERSION = [0, 12, 0].join(".");
+export const MIN_DAEMON_VERSION = [0, 13, 0].join(".");
 /** The installed package version, read from package.json so it never goes stale. */
 export const GATEWAY_VERSION: string = (() => {
   try { return String(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version); }
@@ -83,6 +85,8 @@ export interface GatewayOpts { auth: GatewayAuth; call: DaemonCall; issuer: URL;
 
 export function buildApp(opts: GatewayOpts) {
   const { auth, call, issuer } = opts;
+  const ownerSessions = new OwnerSessions();
+  const owner: OwnerCall = async (args) => (await (call as unknown as (m: string, p: Record<string, unknown>) => Promise<Record<string, unknown>>)("owner.page", { sessionId: "owner-page", args })) ?? { ok: false, error: "The daemon gave no answer." };
   const app = createMcpExpressApp({ host: "127.0.0.1", allowedHosts: opts.allowedHosts });
   if (opts.allowedHosts) app.set("trust proxy", 1);
   const mcpUrl = new URL("/mcp", issuer);
@@ -122,9 +126,65 @@ export function buildApp(opts: GatewayOpts) {
   // The owner's answer on the approval page.
   app.post("/approve", (await_urlencoded()), (req: { body?: Record<string, string> }, res: { status(n: number): { type(t: string): { send(b: string): void } }; redirect(code: number, to: string): void }) => {
     const b = req.body ?? {};
-    const out = auth.approve(String(b.request ?? ""), String(b.code ?? ""), String(b.agent ?? ""));
-    if ("redirect" in out) { res.redirect(302, out.redirect); return; }
-    res.status(400).type("html").send(auth.approvalPage(String(b.request ?? ""), out.error));
+    const request = String(b.request ?? "");
+    void (async () => {
+      const what = auth.describePending(request, String(b.agent ?? ""));
+      if ("error" in what) { res.status(400).type("html").send(auth.approvalPage(request, what.error)); return; }
+      // The owner's passphrase is checked by the daemon, and the approval is recorded there.
+      const ok = await owner({ op: "grant_now", kind: "connect_app", args: what, passphrase: String(b.passphrase ?? "") });
+      if (!ok.ok) { res.status(400).type("html").send(auth.approvalPage(request, String(ok.error ?? "Not approved."))); return; }
+      const out = auth.grant(request, what.agent);
+      if ("redirect" in out) { res.redirect(302, out.redirect); return; }
+      res.status(400).type("html").send(auth.approvalPage(request, out.error));
+    })().catch((e) => { log.error(`[gateway] approve failed: ${(e as Error).message}`); res.status(500).type("html").send(auth.approvalPage(request, "Something went wrong. Nothing was approved.")); });
+  });
+
+  // ---- the owner page: set the passphrase, read what is waiting, approve or deny
+  type Html = { status(n: number): { type(t: string): { send(b: string): void } } };
+  type Form = { body?: Record<string, string> };
+  const page = (res: Html, body: string, status = 200) => res.status(status).type("html").send(body);
+  const fail = (res: Html) => (e: unknown) => { log.error(`[gateway] owner page failed: ${(e as Error).message}`); page(res, lockPage("Something went wrong. Nothing was changed."), 500); };
+  const showDesk = async (res: Html, session: string, message = "", good = false) => {
+    const data = await owner({ op: "open", passphrase: ownerSessions.pass(session) });
+    if (!data.ok) { ownerSessions.end(session); page(res, lockPage(String(data.error ?? "Type your passphrase again.")), 401); return; }
+    page(res, deskPage(session, data, message, good));
+  };
+  app.get("/owner", (_req: unknown, res: Html) => {
+    owner({ op: "state" }).then((st) => page(res, st.set ? lockPage() : setupPage(auth.ownerCodeFile))).catch(fail(res));
+  });
+  app.post("/owner/setup", (await_urlencoded()), (req: Form, res: Html) => {
+    const b = req.body ?? {};
+    void (async () => {
+      const st = await owner({ op: "state" });
+      if (st.set) { page(res, lockPage("A passphrase is already set."), 400); return; }
+      const code = auth.checkOwnerCode(String(b.code ?? ""));
+      if (code !== "ok") { page(res, setupPage(auth.ownerCodeFile, code === "locked" ? "Too many wrong codes. Locked for a few minutes." : "That is not the set-up code."), 400); return; }
+      if (String(b.next ?? "") !== String(b.again ?? "")) { page(res, setupPage(auth.ownerCodeFile, "The two passphrases are not the same."), 400); return; }
+      const out = await owner({ op: "set_passphrase", next: String(b.next ?? "") });
+      if (!out.ok) { page(res, setupPage(auth.ownerCodeFile, String(out.error ?? "Not set.")), 400); return; }
+      page(res, lockPage("Passphrase set. Type it to open the page.", true));
+    })().catch(fail(res));
+  });
+  app.post("/owner/open", (await_urlencoded()), (req: Form, res: Html) => {
+    const pass = String((req.body ?? {}).passphrase ?? "");
+    void (async () => {
+      const data = await owner({ op: "open", passphrase: pass });
+      if (!data.ok) { page(res, lockPage(String(data.error ?? "Not opened.")), 401); return; }
+      page(res, deskPage(ownerSessions.start(pass), data));
+    })().catch(fail(res));
+  });
+  app.post("/owner/decide", (await_urlencoded()), (req: Form, res: Html) => {
+    const b = req.body ?? {};
+    const session = String(b.s ?? ""), pass = ownerSessions.pass(session);
+    void (async () => {
+      if (!pass) { page(res, lockPage("This page was locked after fifteen minutes. Type your passphrase again."), 401); return; }
+      const out = await owner({ op: "decide", id: String(b.id ?? ""), decision: String(b.decision ?? ""), passphrase: pass });
+      await showDesk(res, session, out.ok ? (b.decision === "approve" ? "Approved." : "Denied.") : String(out.error ?? "Not recorded."), Boolean(out.ok));
+    })().catch(fail(res));
+  });
+  app.post("/owner/close", (await_urlencoded()), (req: Form, res: Html) => {
+    ownerSessions.end(String((req.body ?? {}).s ?? ""));
+    page(res, lockPage("Locked.", true));
   });
 
   const bearer = requireBearerAuth({
@@ -186,14 +246,14 @@ async function main(): Promise<void> {
   await ipc.connect();
   const hs = await ipc.handshake({ pid: process.pid, version: GATEWAY_VERSION, sessionId: `gateway-${process.pid}` });
   if (!versionAtLeast(hs.daemonVersion, MIN_DAEMON_VERSION)) {
-    throw new Error(`The running Sould daemon is ${hs.daemonVersion}. The gateway needs ${MIN_DAEMON_VERSION} or newer, because older daemons do not apply per-agent access rules. Restart Claude Code so the new daemon takes over, then start the gateway again.`);
+    throw new Error(`The running Sould daemon is ${hs.daemonVersion}. The gateway needs ${MIN_DAEMON_VERSION} or newer, because older daemons do not check owner approvals. Restart Claude Code so the new daemon takes over, then start the gateway again.`);
   }
   const call: DaemonCall = (method, params) => ipc.call(method, params, 120_000);
 
   const app = buildApp({ auth, call, issuer, port, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
   app.listen(port, "127.0.0.1", () => {
     console.error(`[gateway] listening on http://127.0.0.1:${port} (daemon ${hs.daemonVersion}); public address: ${publicUrl || "none, this machine only"}`);
-    console.error(`[gateway] approval code file: ${auth.ownerCodeFile}`);
+    console.error(`[gateway] owner page: http://127.0.0.1:${port}/owner (set-up code file: ${auth.ownerCodeFile})`);
   });
 }
 

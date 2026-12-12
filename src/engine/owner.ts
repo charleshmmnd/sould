@@ -1,0 +1,267 @@
+/**
+ * Owner approvals (Sould 1.0).
+ *
+ * Before this, an agent proved Charles had approved something by saying so: a
+ * `charles_confirmed: true` flag or his words typed into `charles_said`. Any agent could write
+ * either. A claim is not an approval.
+ *
+ * Now an approval is a record only the owner can grant:
+ *   - an agent asks for approval of one exact action (its kind and its content);
+ *   - the owner reads that exact content on the owner page and approves or denies it with a
+ *     passphrase only he knows. Only a salted hash of the passphrase is kept on disk;
+ *   - the tool that does the action checks the approval against what it is about to do. An
+ *     approval for different content, a denied or expired one, or one already used, is refused.
+ *
+ * What this does not do: every local agent runs as the owner's own account, so a program that
+ * set out to cheat could rewrite the hash file or the database. This closes the door that was
+ * standing open (a text field) and makes any other way in a deliberate break-in that leaves the
+ * approval record missing. It is not a defence against a hostile program on his own account.
+ */
+
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export interface OwnerStore {
+  isAvailable(): boolean;
+  queryFirst<T>(sql: string, bindings?: Record<string, unknown>): Promise<T[]>;
+  queryExec(sql: string, bindings?: Record<string, unknown>): Promise<void>;
+}
+
+export class OwnerError extends Error {}
+
+export const APPROVAL_KINDS = ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "connect_app"] as const;
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
+export type ApprovalStatus = "pending" | "granted" | "denied" | "used";
+
+/** A request nobody answered, and a grant nobody used, both lapse after this long. */
+export const APPROVAL_TTL_MS = 48 * 3600_000;
+export const PASSPHRASE_MIN = 10;
+export const MAX_BAD_TRIES = 5;
+export const LOCK_MS = 15 * 60_000;
+const PENDING_MAX = 50;
+const ID_RE = /^owner_approval:[a-zA-Z0-9_]+$/;
+
+export interface Approval {
+  id: string;
+  kind: ApprovalKind;
+  digest: string;
+  /** The exact content the owner is shown, made here from the action and never from the agent's description. */
+  shown: string;
+  /** The asking agent's own note on why. Shown to the owner, labelled as the agent's words. */
+  note?: string;
+  requested_by: string;
+  status: ApprovalStatus;
+  created_at?: unknown;
+  decided_at?: unknown;
+  expires_at: number;
+  used_by?: string;
+}
+
+// ── what an approval covers ─────────────────────────────────────────────────
+
+const clean = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+
+/**
+ * The content of an action in one fixed form, so the request and the later use produce the same
+ * digest or the approval does not fit. Whitespace is folded: an approval should not fail on a
+ * line break, and should not pass on a changed word.
+ */
+export function actionContent(kind: ApprovalKind, args: Record<string, unknown>): Record<string, unknown> {
+  switch (kind) {
+    case "confirm_memory": {
+      const text = clean(args.text, 8000);
+      if (text.length < 5) throw new OwnerError(`confirm_memory needs "text": the memory Charles is confirming`);
+      return { text };
+    }
+    case "replace_belief": {
+      const old_text = clean(args.old_text, 8000), new_text = clean(args.new_text, 8000);
+      if (old_text.length < 5 || new_text.length < 5) throw new OwnerError(`replace_belief needs "old_text" and "new_text"`);
+      return { old_text, new_text };
+    }
+    case "privacy_apply": {
+      const classes = [...new Set((Array.isArray(args.classes) ? args.classes : []).map((c) => clean(c, 40).toLowerCase()).filter(Boolean))].sort();
+      if (classes.length === 0) throw new OwnerError(`privacy_apply needs "classes": the privacy classes to write`);
+      return { classes };
+    }
+    case "desk_decision": {
+      const id = clean(args.id, 80), resolution = clean(args.resolution, 6000);
+      if (!/^desk_item:[a-zA-Z0-9_]+$/.test(id) || resolution.length < 5) throw new OwnerError(`desk_decision needs "id" (a desk item) and "resolution"`);
+      return { id, resolution };
+    }
+    case "connect_app": {
+      const app = clean(args.app, 200), agent = clean(args.agent, 80);
+      if (!app || !agent) throw new OwnerError(`connect_app needs "app" and "agent"`);
+      return { app, agent };
+    }
+    default:
+      throw new OwnerError(`Unknown approval kind. Use one of ${APPROVAL_KINDS.join(", ")}.`);
+  }
+}
+
+export function digestOf(kind: ApprovalKind, content: Record<string, unknown>): string {
+  const keys = Object.keys(content).sort();
+  return createHash("sha256").update(kind + "\n" + JSON.stringify(keys.map((k) => [k, content[k]]))).digest("hex");
+}
+
+/** What the owner reads before he decides. Built from the content itself. */
+export function describe(kind: ApprovalKind, c: Record<string, unknown>): string {
+  switch (kind) {
+    case "confirm_memory": return `Mark this memory as confirmed by you:\n${c.text}`;
+    case "replace_belief": return `Replace an old belief, even where another agent wrote it.\nOld: ${c.old_text}\nNew: ${c.new_text}`;
+    case "privacy_apply": return `Write the suggested privacy class onto every unclassified memory in: ${(c.classes as string[]).join(", ")}. This decides what agents outside this machine may read.`;
+    case "desk_decision": return `Close desk item ${c.id} as decided by you:\n${c.resolution}`;
+    case "connect_app": return `Let the app "${c.app}" read and write the shared memory as the agent "${c.agent}".`;
+  }
+}
+
+// ── the owner's passphrase ──────────────────────────────────────────────────
+
+interface KeyFile { salt: string; hash: string; n: number; set_at: string }
+
+/** The owner's passphrase, kept only as a salted scrypt hash in a file his account alone can read. */
+export class OwnerKey {
+  private bad = 0;
+  private lockedUntil = 0;
+  readonly file: string;
+  constructor(dir: string, private now: () => number = Date.now) {
+    this.file = join(dir, "owner-key.json");
+  }
+  private read(): KeyFile | null {
+    try {
+      const k = JSON.parse(readFileSync(this.file, "utf8")) as KeyFile;
+      return k && typeof k.salt === "string" && typeof k.hash === "string" ? k : null;
+    } catch { return null; }
+  }
+  isSet(): boolean { return existsSync(this.file) && this.read() !== null; }
+  setAt(): string { return this.read()?.set_at ?? ""; }
+  /** Short print of the stored hash, so the owner can see on his page if it was ever replaced. */
+  fingerprint(): string { const k = this.read(); return k ? createHash("sha256").update(k.salt + k.hash).digest("hex").slice(0, 12) : ""; }
+  private hash(pass: string, salt: Buffer, n: number): Buffer { return scryptSync(pass.normalize("NFKC"), salt, 32, { N: n, r: 8, p: 1, maxmem: 256 * n * 8 }); }
+
+  /** Set it the first time, or change it with the current one. */
+  set(next: string, current = ""): void {
+    if (typeof next !== "string" || next.trim().length < PASSPHRASE_MIN) throw new OwnerError(`The passphrase needs at least ${PASSPHRASE_MIN} characters.`);
+    if (this.isSet() && !this.check(current)) throw new OwnerError("A passphrase is already set. Changing it needs the current one.");
+    const salt = randomBytes(16), n = 32768;
+    const body: KeyFile = { salt: salt.toString("hex"), hash: this.hash(next, salt, n).toString("hex"), n, set_at: new Date(this.now()).toISOString() };
+    mkdirSync(join(this.file, ".."), { recursive: true });
+    const tmp = this.file + ".new";
+    writeFileSync(tmp, JSON.stringify(body), { mode: 0o600 });
+    try { chmodSync(tmp, 0o600); } catch { /* a file system without modes */ }
+    renameSync(tmp, this.file);
+  }
+
+  lockedFor(): number { return Math.max(0, this.lockedUntil - this.now()); }
+
+  /** True only for the right passphrase. Five wrong tries lock checking for fifteen minutes. */
+  check(pass: string): boolean {
+    const k = this.read();
+    if (!k || typeof pass !== "string" || !pass) return false;
+    if (this.now() < this.lockedUntil) return false;
+    const want = Buffer.from(k.hash, "hex"), got = this.hash(pass, Buffer.from(k.salt, "hex"), k.n || 32768);
+    const ok = want.length === got.length && timingSafeEqual(want, got);
+    if (ok) { this.bad = 0; return true; }
+    if (++this.bad >= MAX_BAD_TRIES) { this.lockedUntil = this.now() + LOCK_MS; this.bad = 0; }
+    return false;
+  }
+}
+
+// ── asking, deciding, using ─────────────────────────────────────────────────
+
+function needId(raw: unknown): string {
+  const id = typeof raw === "string" ? raw.trim() : "";
+  if (!ID_RE.test(id)) throw new OwnerError(`"approval_id" must look like owner_approval:abc123`);
+  return id;
+}
+
+async function load(store: OwnerStore, id: string): Promise<Approval> {
+  const rows = await store.queryFirst<Approval>(`SELECT * FROM ${id}`);
+  if (!rows[0]) throw new OwnerError(`${id} does not exist`);
+  return { ...rows[0], id: String(rows[0].id) };
+}
+
+/** An agent asks. Nothing is approved by asking. */
+export async function approvalRequest(store: OwnerStore, agent: string, args: Record<string, unknown>, now = Date.now()): Promise<Approval> {
+  if (!agent || agent === "unknown") throw new OwnerError("An approval request needs to know which agent is asking.");
+  const kind = String(args.kind ?? "") as ApprovalKind;
+  if (!APPROVAL_KINDS.includes(kind)) throw new OwnerError(`"kind" must be one of ${APPROVAL_KINDS.join(", ")}`);
+  const content = actionContent(kind, args);
+  const open = await store.queryFirst<{ id: string }>(`SELECT id FROM owner_approval WHERE status = 'pending' LIMIT ${PENDING_MAX + 1}`);
+  if (open.length > PENDING_MAX) throw new OwnerError(`${PENDING_MAX} requests are already waiting for Charles. Ask him to answer those first.`);
+  const record = {
+    kind, digest: digestOf(kind, content), shown: describe(kind, content),
+    note: clean(args.note, 600) || undefined, requested_by: agent, status: "pending" as const, expires_at: now + APPROVAL_TTL_MS,
+  };
+  const rows = await store.queryFirst<Approval>(`CREATE owner_approval CONTENT $record`, { record });
+  if (!rows[0]) throw new OwnerError("The request could not be saved.");
+  return { ...rows[0], id: String(rows[0].id) };
+}
+
+export async function approvalRead(store: OwnerStore, idRaw: unknown): Promise<Approval> {
+  return load(store, needId(idRaw));
+}
+
+export async function approvalList(store: OwnerStore, status: ApprovalStatus | "all" = "pending"): Promise<Approval[]> {
+  const rows = status === "all"
+    ? await store.queryFirst<Approval>(`SELECT * FROM owner_approval ORDER BY created_at DESC LIMIT 100`)
+    : await store.queryFirst<Approval>(`SELECT * FROM owner_approval WHERE status = $status ORDER BY created_at DESC LIMIT 100`, { status });
+  return rows.map((r) => ({ ...r, id: String(r.id) }));
+}
+
+/** The owner answers. The passphrase is checked here, in the process that keeps the records. */
+export async function approvalDecide(store: OwnerStore, key: OwnerKey, args: { id: unknown; decision: unknown; passphrase: unknown }, now = Date.now()): Promise<Approval> {
+  const id = needId(args.id);
+  const decision = args.decision === "approve" ? "granted" : args.decision === "deny" ? "denied" : "";
+  if (!decision) throw new OwnerError(`"decision" must be approve or deny`);
+  if (!key.isSet()) throw new OwnerError("No owner passphrase is set yet. Charles sets it on the owner page.");
+  if (key.lockedFor() > 0) throw new OwnerError("Too many wrong passphrases. Approvals are locked for a few minutes.");
+  if (!key.check(String(args.passphrase ?? ""))) throw new OwnerError("That is not the owner's passphrase.");
+  const item = await load(store, id);
+  if (item.status !== "pending") throw new OwnerError(`${id} was already ${item.status}`);
+  if (now > item.expires_at) throw new OwnerError(`${id} has expired. The agent has to ask again.`);
+  const rows = await store.queryFirst<Approval>(
+    `UPDATE ${id} SET status = $decision, decided_at = time::now(), expires_at = $exp WHERE status = 'pending' RETURN AFTER`,
+    { decision, exp: now + APPROVAL_TTL_MS });
+  if (!rows[0]) throw new OwnerError(`${id} was answered a moment ago`);
+  return { ...rows[0], id: String(rows[0].id) };
+}
+
+/**
+ * A tool is about to do something that needs Charles. It hands over the approval id and what it
+ * is about to do. The approval is spent only if it was granted for exactly that, and only once.
+ */
+export async function approvalUse(store: OwnerStore, agent: string, idRaw: unknown, kind: ApprovalKind, args: Record<string, unknown>, now = Date.now()): Promise<Approval> {
+  const id = needId(idRaw);
+  const item = await load(store, id);
+  if (item.kind !== kind) throw new OwnerError(`${id} approves a ${item.kind}, not a ${kind}`);
+  if (item.status === "pending") throw new OwnerError(`${id} is still waiting for Charles`);
+  if (item.status === "denied") throw new OwnerError(`Charles denied ${id}`);
+  if (item.status === "used") throw new OwnerError(`${id} was already used. One approval covers one action.`);
+  if (now > item.expires_at) throw new OwnerError(`${id} has expired. Ask again.`);
+  if (item.digest !== digestOf(kind, actionContent(kind, args))) {
+    throw new OwnerError(`${id} was granted for different content. Charles approved:\n${item.shown}`);
+  }
+  // The one-use seal: a record with a fixed id can be created once, and the database refuses the
+  // second CREATE. Measured with scripts/owner-probe.mjs, two agents on two connections racing
+  // for one approval: on the surrealkv engine the memory runs on, one winner every time. On
+  // SurrealDB's in-memory engine (3.1.4) both won about 1 time in 100, for this CREATE and for a
+  // conditional UPDATE alike, so the single use is only as good as the engine: never run Sould's
+  // approvals on `surreal start memory`, and rerun the probe after any database upgrade.
+  const useId = `owner_use:\`${id.split(":")[1]}\``;
+  try {
+    const seal = await store.queryFirst<{ id: unknown }>(`CREATE ${useId} CONTENT $record`, { record: { approval: id, used_by: agent, kind } });
+    if (!seal[0]) throw new OwnerError(`${id} was already used. One approval covers one action.`);
+  } catch (e) {
+    if (e instanceof OwnerError) throw e;
+    if (/already exists/i.test(String((e as Error)?.message))) throw new OwnerError(`${id} was already used. One approval covers one action.`);
+    throw e;
+  }
+  const rows = await store.queryFirst<Approval>(
+    `UPDATE ${id} SET status = 'used', used_by = $agent, used_at = time::now() WHERE status = 'granted' RETURN AFTER`, { agent });
+  return { ...(rows[0] ?? item), id, status: "used", used_by: agent };
+}
+
+export function approvalLine(a: Approval): string {
+  return `${a.id}  [${a.kind}, ${a.status}]  asked by ${a.requested_by}`;
+}

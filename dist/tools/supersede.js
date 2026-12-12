@@ -17,6 +17,8 @@
  * the extractor catches it.
  */
 import { commitKnowledge } from "../engine/commit.js";
+import { ownerCheck } from "./owner.js";
+import { OwnerError } from "../engine/owner.js";
 export async function handleSupersede(state, session, args) {
     const oldText = String(args.old_text ?? "").trim();
     const newText = String(args.new_text ?? "").trim();
@@ -24,6 +26,16 @@ export async function handleSupersede(state, session, args) {
         return { content: [{ type: "text", text: "Error: both `old_text` (stale belief) and `new_text` (correction) are required." }] };
     }
     const importance = typeof args.importance === "number" ? args.importance : 9;
+    // Replacing another agent's record takes an approval Charles granted for these exact texts.
+    let owner = { confirmed: false };
+    try {
+        owner = await ownerCheck(state, session, args, "replace_belief", { old_text: oldText, new_text: newText });
+    }
+    catch (e) {
+        if (e instanceof OwnerError)
+            return { content: [{ type: "text", text: `Nothing changed. Owner approval: ${e.message}` }] };
+        throw e;
+    }
     // v0.7.81: migrated to commitKnowledge({ kind: "correction" }) — one
     // helper now writes the correction memory, resolves the target by
     // cosine on oldText, seals the supersedes edge, and runs decay. The
@@ -38,7 +50,7 @@ export async function handleSupersede(state, session, args) {
         provenance: session.agent
             ? { author: session.agent, authorModel: session.agentModel || undefined,
                 verified: args.verified === true, evidence: typeof args.evidence === "string" ? args.evidence.slice(0, 2000) : undefined,
-                charlesConfirmed: args.charles_confirmed === true }
+                charlesConfirmed: owner.confirmed }
             : undefined,
     });
     const correctionMemId = result.id;
@@ -64,7 +76,7 @@ export async function handleSupersede(state, session, args) {
                     // marked disputed beside this correction, until that author agrees or Charles decides.
                     ...(disputed.length > 0 ? { disputed_ids: disputed } : {}),
                     message: disputed.length > 0
-                        ? `Kept as a dispute, not replaced: ${disputed.length} record(s) were written by another agent. Both versions now recall as disputed. Settle it on the desk (post a review for the other agent) or re-run with charles_confirmed=true and his words as evidence.`
+                        ? `Kept as a dispute, not replaced: ${disputed.length} record(s) were written by another agent. Both versions now recall as disputed. Settle it on the desk (post a review for the other agent) or ask Charles with owner_approval (kind replace_belief, the same old_text and new_text) and re-run with the approval_id he grants.`
                         : superseded === 0
                             ? (skipped.length > 0
                                 ? "No target superseded: the only candidates above threshold were long-form items that merely reference the old_text (see skipped_by_guard). If one is the real target, re-run with old_text matching its content exactly."

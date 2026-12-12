@@ -4,6 +4,8 @@
  */
 import { accessFor } from "../engine/access.js";
 import { DeskError, deskClaim, deskClose, deskFull, deskLine, deskList, deskPost, deskRead, deskReply, } from "../engine/desk.js";
+import { ownerCheck } from "./owner.js";
+import { OwnerError } from "../engine/owner.js";
 const say = (text) => ({ content: [{ type: "text", text }] });
 export async function handleDesk(state, session, args) {
     const store = state.store;
@@ -51,8 +53,20 @@ export async function handleDesk(state, session, args) {
                     : "";
                 return say(`Reply recorded.\n${deskLine(item)}${note}`);
             }
-            case "close":
-                return say(`Closed.\n${deskLine(await deskClose(store, actor, args))}`);
+            case "close": {
+                // Closing something that waits for Charles spends an approval he granted for this exact
+                // item and resolution. It is checked before the approval is spent, so a close that
+                // would fail for another reason does not waste it.
+                let ownerApproved = false;
+                if (typeof args.approval_id === "string" && args.approval_id.trim()) {
+                    const item = await deskRead(store, args);
+                    if (item.status === "closed")
+                        throw new DeskError(`${item.id} is already closed`);
+                    const content = { id: item.id, resolution: typeof args.resolution === "string" ? args.resolution : "" };
+                    ownerApproved = (await ownerCheck(state, session, args, "desk_decision", content)).confirmed;
+                }
+                return say(`Closed.\n${deskLine(await deskClose(store, actor, args, { ownerApproved }))}`);
+            }
             default:
                 return say(`Unknown desk action "${action}". Use post, list, read, claim, reply or close.`);
         }
@@ -60,6 +74,8 @@ export async function handleDesk(state, session, args) {
     catch (e) {
         if (e instanceof DeskError)
             return say(`Desk: ${e.message}`);
+        if (e instanceof OwnerError)
+            return say(`Desk: not closed. Owner approval: ${e.message}`);
         throw e;
     }
 }

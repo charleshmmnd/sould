@@ -7,8 +7,9 @@
  *
  *   - an app registers itself (the standard dynamic registration ChatGPT uses);
  *   - it sends the owner to the approval page, which names the app and asks for the owner's
- *     approval code. The code is made on first start and kept in a file only the owner's
- *     account can read. Nothing is granted without it, and repeated wrong codes lock the page;
+ *     passphrase (src/engine/owner.ts). Nothing is granted without it. The code file made on
+ *     first start now only proves someone is at the owner's computer when the passphrase is
+ *     first set: every local agent can read that file, so it approves nothing;
  *   - approval gives the app a short-lived access token and a longer refresh token, both tied
  *     to the agent name the owner approved. Only hashes of tokens are written to disk.
  *
@@ -109,32 +110,54 @@ export class GatewayAuth {
             return undefined;
         return p;
     }
-    /** Step two: the owner typed the code. Returns where to send the browser, or why not. */
-    approve(id, typedCode, agentRaw) {
+    /**
+     * The set-up code from the file on the owner's own computer. Since 1.0 it proves only that
+     * someone is at that computer, which is what setting the passphrase for the first time needs.
+     * It no longer approves anything: every local agent can read that file.
+     */
+    checkOwnerCode(typedCode) {
         const t = this.now();
         if (t < this.lockedUntil)
-            return { error: "Too many wrong codes. Approval is locked for a few minutes." };
-        const p = this.pendingFor(id);
-        if (!p)
-            return { error: "This approval request has expired. Start again from the app." };
-        const agent = remoteAgentName(agentRaw);
-        if (!agent)
-            return { error: "That agent name cannot be used. Pick a name for this app, for example astra." };
+            return "locked";
         let real = "";
         try {
             real = readFileSync(this.ownerCodeFile, "utf8").trim();
         }
         catch { /* treated as wrong */ }
-        const a = Buffer.from(sha(typedCode.trim()));
+        const a = Buffer.from(sha(String(typedCode).trim()));
         const b = Buffer.from(sha(real));
         if (!real || !timingSafeEqual(a, b)) {
             if (++this.badCodes >= MAX_BAD_CODES) {
                 this.lockedUntil = t + LOCK_MS;
                 this.badCodes = 0;
             }
-            return { error: "That is not the approval code." };
+            return "wrong";
         }
         this.badCodes = 0;
+        return "ok";
+    }
+    /** What the app-approval form is about to grant, for the daemon to approve under the passphrase. */
+    describePending(id, agentRaw) {
+        const p = this.pendingFor(id);
+        if (!p)
+            return { error: "This approval request has expired. Start again from the app." };
+        const agent = remoteAgentName(agentRaw);
+        if (!agent)
+            return { error: "That agent name cannot be used. Pick a name for this app, for example astra." };
+        return { app: `${String(p.client.client_name ?? "An app that gave no name")} (returning to ${new URL(p.params.redirectUri).host})`, agent };
+    }
+    /**
+     * Step two: the owner approved. The caller has already had the daemon check his passphrase
+     * for this app and this agent name. Returns where to send the browser, or why not.
+     */
+    grant(id, agentRaw) {
+        const t = this.now();
+        const p = this.pendingFor(id);
+        if (!p)
+            return { error: "This approval request has expired. Start again from the app." };
+        const agent = remoteAgentName(agentRaw);
+        if (!agent)
+            return { error: "That agent name cannot be used. Pick a name for this app, for example astra." };
         this.pending.delete(id);
         const code = token(24);
         this.codes.set(code, {
@@ -219,9 +242,9 @@ ${message ? `<p class="err">${escapeHtml(message)}</p>` : ""}
 <input type="hidden" name="request" value="${escapeHtml(id)}">
 <label for="agent">Name this app will write under</label>
 <input id="agent" name="agent" value="astra" autocomplete="off" required>
-<label for="code">Approval code</label>
-<input id="code" name="code" type="password" autocomplete="off" required autofocus>
-<p class="note">The code is in the file ${escapeHtml(this.ownerCodeFile)} on your own computer.</p>
+<label for="code">Owner passphrase</label>
+<input id="code" name="passphrase" type="password" autocomplete="current-password" required autofocus>
+<p class="note">The passphrase you set on the owner page (/owner). Only you know it.</p>
 <button type="submit">Approve</button>
 </form></body></html>`;
     }

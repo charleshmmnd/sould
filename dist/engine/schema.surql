@@ -218,6 +218,15 @@ DEFINE FIELD IF NOT EXISTS created_at ON desk_item TYPE datetime DEFAULT time::n
 DEFINE FIELD IF NOT EXISTS updated_at ON desk_item TYPE datetime DEFAULT time::now();
 DEFINE INDEX IF NOT EXISTS desk_item_status ON desk_item FIELDS status;
 
+-- 1.0: approvals only the owner can grant (src/engine/owner.ts).
+DEFINE TABLE IF NOT EXISTS owner_approval SCHEMALESS;
+DEFINE FIELD IF NOT EXISTS created_at ON owner_approval TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS owner_approval_status ON owner_approval FIELDS status;
+-- One record per spent approval, with the approval's own key as its id: the database refuses
+-- a second CREATE, which is what makes an approval single-use when two agents race for it.
+DEFINE TABLE IF NOT EXISTS owner_use SCHEMALESS;
+DEFINE FIELD IF NOT EXISTS used_at ON owner_use TYPE datetime DEFAULT time::now();
+
 -- Long-term memory (episodic → consolidated)
 DEFINE TABLE IF NOT EXISTS memory SCHEMALESS;
 DEFINE FIELD IF NOT EXISTS text ON memory TYPE string;

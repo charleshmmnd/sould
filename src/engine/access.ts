@@ -27,7 +27,7 @@ export const LOCAL_AGENTS: ReadonlySet<string> = new Set(["claude-code", "codex"
 const REMOTE_DEFAULT: readonly PrivacyClass[] = ["general", "business"];
 
 /** The tools an agent without full access may call. Each one applies the access check itself. */
-export const RESTRICTED_AGENT_TOOLS: ReadonlySet<string> = new Set(["recall", "record_finding", "import_memories", "supersede", "desk"]);
+export const RESTRICTED_AGENT_TOOLS: ReadonlySet<string> = new Set(["recall", "record_finding", "import_memories", "supersede", "desk", "owner_approval"]);
 
 export interface AgentAccess {
   /** True: no filtering at all (the pre-1.0 behaviour). */

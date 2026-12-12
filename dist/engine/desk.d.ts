@@ -10,7 +10,8 @@
  *     the other side, and it has to say what it checked.
  *   - A review that is disputed three times stops and waits for Charles. Two models that
  *     cannot settle something in three rounds will not settle it in thirty.
- *   - An item that waits for Charles is closed only with his words on it.
+ *   - An item that waits for Charles is closed only with an approval he granted himself
+ *     (src/engine/owner.ts). His words typed in by an agent are a note, not a decision.
  *   - A task has one owner at a time, and says who.
  *
  * Nothing here sends, publishes, deploys or spends. The desk only records.
@@ -65,7 +66,11 @@ export declare function deskList(store: DeskStore, actor: DeskActor, args: Recor
 export declare function deskRead(store: DeskStore, args: Record<string, unknown>): Promise<DeskItem>;
 export declare function deskClaim(store: DeskStore, actor: DeskActor, args: Record<string, unknown>): Promise<DeskItem>;
 export declare function deskReply(store: DeskStore, actor: DeskActor, args: Record<string, unknown>): Promise<DeskItem>;
-export declare function deskClose(store: DeskStore, actor: DeskActor, args: Record<string, unknown>): Promise<DeskItem>;
+/** Does closing this item take Charles's own decision? */
+export declare function deskNeedsOwner(item: DeskItem): boolean;
+export declare function deskClose(store: DeskStore, actor: DeskActor, args: Record<string, unknown>, opts?: {
+    ownerApproved?: boolean;
+}): Promise<DeskItem>;
 /** One line per item, for a list. */
 export declare function deskLine(item: DeskItem): string;
 /** The whole item, for reading. */

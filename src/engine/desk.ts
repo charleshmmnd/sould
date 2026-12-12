@@ -10,7 +10,8 @@
  *     the other side, and it has to say what it checked.
  *   - A review that is disputed three times stops and waits for Charles. Two models that
  *     cannot settle something in three rounds will not settle it in thirty.
- *   - An item that waits for Charles is closed only with his words on it.
+ *   - An item that waits for Charles is closed only with an approval he granted himself
+ *     (src/engine/owner.ts). His words typed in by an agent are a note, not a decision.
  *   - A task has one owner at a time, and says who.
  *
  * Nothing here sends, publishes, deploys or spends. The desk only records.
@@ -210,7 +211,12 @@ export async function deskReply(store: DeskStore, actor: DeskActor, args: Record
   return load(store, id);
 }
 
-export async function deskClose(store: DeskStore, actor: DeskActor, args: Record<string, unknown>): Promise<DeskItem> {
+/** Does closing this item take Charles's own decision? */
+export function deskNeedsOwner(item: DeskItem): boolean {
+  return item.status === "needs_charles" || (item.kind === "review" && item.status !== "agreed");
+}
+
+export async function deskClose(store: DeskStore, actor: DeskActor, args: Record<string, unknown>, opts: { ownerApproved?: boolean } = {}): Promise<DeskItem> {
   const me = needActor(actor);
   const id = needId(args.id);
   const resolution = text(args.resolution, BODY_MAX);
@@ -218,11 +224,13 @@ export async function deskClose(store: DeskStore, actor: DeskActor, args: Record
   const charlesSaid = text(args.charles_said, EVIDENCE_MAX);
   const item = await load(store, id);
   if (item.status === "closed") throw new DeskError(`${id} is already closed`);
-  if (item.status === "needs_charles" && !charlesSaid) {
-    throw new DeskError(`${id} is waiting for Charles. Close it with "charles_said": his own words deciding it.`);
+  // His words typed in by an agent are kept as a note and decide nothing (1.0): the caller
+  // passes ownerApproved only after an approval he granted for this item and resolution was spent.
+  if (item.status === "needs_charles" && !opts.ownerApproved) {
+    throw new DeskError(`${id} is waiting for Charles. Close it with an approval_id he granted (owner_approval, kind desk_decision, this id and resolution).`);
   }
-  if (item.kind === "review" && item.status !== "agreed" && item.status !== "needs_charles" && !charlesSaid) {
-    throw new DeskError(`${id} is a review that nobody else has agreed. Get the other agent's verdict, or close it with "charles_said".`);
+  if (item.kind === "review" && item.status !== "agreed" && item.status !== "needs_charles" && !opts.ownerApproved) {
+    throw new DeskError(`${id} is a review that nobody else has agreed. Get the other agent's verdict, or close it with an approval_id Charles granted.`);
   }
   if (item.kind === "task" && item.owner && item.owner !== me && item.author !== me) {
     throw new DeskError(`${id} is owned by ${item.owner}; only its owner or its author closes it`);
@@ -230,6 +238,7 @@ export async function deskClose(store: DeskStore, actor: DeskActor, args: Record
   const set = ["status = 'closed'", "resolution = $resolution", "closed_by = $me", "updated_at = time::now()"];
   const bind: Record<string, unknown> = { resolution, me };
   if (charlesSaid) { set.push("charles_said = $said"); bind.said = charlesSaid; }
+  if (opts.ownerApproved) set.push("owner_approved = true");
   await store.queryExec(`UPDATE ${id} SET ${set.join(", ")}`, bind);
   return load(store, id);
 }

@@ -23,6 +23,8 @@ import { stripStructuralTags } from "../engine/sanitize.js";
 import { cleanPrivacy } from "../engine/access.js";
 import type { ProvenanceRow } from "../engine/surreal.js";
 import type { Provenance } from "../engine/commit.js";
+import { ownerCheck, type OwnerCheck } from "./owner.js";
+import { OwnerError } from "../engine/owner.js";
 
 /** The contribution fields shared by record_finding and import_memories. */
 export function readContribution(args: Record<string, unknown>): Partial<Provenance> {
@@ -32,7 +34,7 @@ export function readContribution(args: Record<string, unknown>): Partial<Provena
   const od = typeof args.original_date === "string" ? args.original_date.trim() : "";
   if (/^\d{4}(-\d{2}(-\d{2})?)?/.test(od)) out.originalDate = od.slice(0, 25);
   if (typeof args.confidence === "number" && Number.isFinite(args.confidence)) out.confidence = Math.min(1, Math.max(0, args.confidence));
-  if (args.charles_confirmed === true) out.charlesConfirmed = true;
+  // charles_confirmed is not read here any more (1.0): it is set only by a spent owner approval.
   const privacy = cleanPrivacy(args.privacy);
   if (privacy) out.privacy = privacy;
   return out;
@@ -86,6 +88,12 @@ export async function handleRecordFinding(
   // Compose the stored text so the category prefix is human-readable AND the
   // text itself is standalone (recall returns it verbatim). If `why` is
   // provided, append it so rationale rides with the finding.
+  // Confirmed by Charles only with an approval he granted for this exact text.
+  let owner: OwnerCheck = { confirmed: false };
+  try { owner = await ownerCheck(state, session, args, "confirm_memory", { text }); }
+  catch (e) { if (e instanceof OwnerError) return { content: [{ type: "text", text: `Not saved. Owner approval: ${e.message}` }] }; throw e; }
+  if (owner.confirmed) extra.charlesConfirmed = true;
+
   const cleanText = stripStructuralTags(text);
   const cleanWhy = stripStructuralTags(why);
   const storedText = cleanWhy
@@ -126,6 +134,8 @@ export async function handleRecordFinding(
         verify_status: stamped.verify_status ?? null,
         privacy: stamped.privacy ?? null,
         charles_confirmed: stamped.charles_confirmed === true,
+        ...(owner.approvalId ? { approval_used: owner.approvalId } : {}),
+        ...(owner.note ? { owner_note: owner.note } : {}),
         edges_created: edges,
         stored_text_preview: storedText.slice(0, 160) + (storedText.length > 160 ? "..." : ""),
       }, null, 2),

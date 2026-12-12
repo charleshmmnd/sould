@@ -4,6 +4,22 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Added
+- **Owner approvals: Charles's approval is now something only he can give.** Before this, an agent proved he had approved something by saying so: a `charles_confirmed: true` flag, or his words typed into `charles_said`. Any agent could write either. Now an agent asks with the new `owner_approval` tool for one exact action (confirm a memory, replace another agent's belief, write privacy classes, close a desk item that waits for him). He reads that exact content on the owner page of the gateway (`/owner`) and approves or denies it with a passphrase only he knows. Only a salted scrypt hash of the passphrase is kept, in `~/.sould/owner/owner-key.json`, readable by his account alone. An approval fits only the content he read, works once, and lapses after 48 hours. Five wrong passphrases lock approvals for 15 minutes.
+- **The owner page.** `http://127.0.0.1:19780/owner`. The first visit sets the passphrase and asks for the set-up code from the file on his own computer, which proves someone is at that computer. After that the page lists nothing until the passphrase is typed, then shows each waiting request with its exact content, who asked, and the agent's note marked as the agent's words.
+- `scripts/owner-probe.mjs` runs the real approval code against a throwaway database on the same storage engine the memory uses, including two agents on two connections racing for one approval.
+
+### Changed
+- **A claim no longer counts.** `record_finding`, `supersede`, `privacy apply` and `desk close` take `approval_id`. `charles_confirmed: true` without one is stored as not confirmed and the answer says how to ask. `charles_said` is kept as a note and decides nothing. `import_memories` no longer marks anything confirmed.
+- **Connecting an app takes the passphrase.** The gateway's approval page used to ask for the code in `~/.sould/gateway/owner-code`, a file every local agent can read. It now asks for the owner's passphrase, and each connection is kept as an approval record naming the app and the agent name it was given. No app can be connected until a passphrase is set.
+- The gateway needs daemon 0.13.0 or newer.
+
+### Found while testing
+- **Single use depends on the storage engine.** Two connections racing to spend one approval: on surrealkv, the engine the memory runs on, one winner in 3000 of 3000 rounds. On SurrealDB 3.1.4's in-memory engine both won about 1 time in 100, for a fixed-id `CREATE` and for a conditional `UPDATE` alike. The unit tests could not see this. Never run approvals on `surreal start memory`, and rerun the probe after a database upgrade.
+
+### Limits
+- Every local agent runs as the owner's own account. This closes the open door (a text field) and makes any other way in a deliberate break-in that leaves the approval record missing. It does not stop a hostile program on his account from rewriting the hash file or the database. The owner page shows a short print of the stored hash so a replacement is visible.
+
 ## [0.12.4] - 2026-12-12
 
 ### Changed

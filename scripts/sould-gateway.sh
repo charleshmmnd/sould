@@ -5,7 +5,8 @@
 # It listens on 127.0.0.1 only. Nothing outside this computer can reach it until the owner
 # puts a tunnel or an HTTPS proxy in front of it and sets SOULD_GATEWAY_PUBLIC_URL to that
 # address. No tool is served without a token, and no token is issued until the owner types
-# the approval code from ~/.sould/gateway/owner-code into the approval page.
+# his passphrase into the approval page. The owner page, where he sets that passphrase and
+# answers agents' approval requests, is http://127.0.0.1:19780/owner
 #
 #   sh scripts/sould-gateway.sh                 start (port 19780, or SOULD_GATEWAY_PORT)
 #   sh scripts/sould-gateway.sh --revoke-all    forget every approved app and token

@@ -53,6 +53,7 @@ import { handleImportMemories } from "../tools/import-memories.js";
 import { accessFor, RESTRICTED_AGENT_TOOLS } from "../engine/access.js";
 import { handleResources } from "../tools/resources.js";
 import { handlePrivacy } from "../tools/privacy.js";
+import { handleOwnerApproval, handleOwnerPage } from "../tools/owner.js";
 import { cleanIdentityToken } from "../shared/agent-identity.js";
 import { handleClusterScan } from "../tools/cluster-scan.js";
 import { handleWhatIsMissing } from "../tools/what-is-missing.js";
@@ -1107,6 +1108,21 @@ async function main() {
     server.register("tool.importMemories", wrapToolHandler(handleImportMemories, "import_memories"));
     server.register("tool.resources", wrapToolHandler(handleResources, "resources"));
     server.register("tool.privacy", wrapToolHandler(handlePrivacy, "privacy"));
+    server.register("tool.ownerApproval", wrapToolHandler(handleOwnerApproval, "owner_approval"));
+    // The owner page's calls (from the gateway). Each one that reads or changes anything carries
+    // the owner's passphrase and is checked in src/tools/owner.ts.
+    server.register("owner.page", async (params) => {
+        if (!globalState)
+            return { ok: false, error: "Sould is still starting. Try again in a moment." };
+        const env = params;
+        try {
+            return await handleOwnerPage(globalState, globalState.getOrCreateSession("owner-page", "owner-page"), env?.args ?? {});
+        }
+        catch (err) {
+            log.error("owner page call failed", { err });
+            return { ok: false, error: "Something went wrong. Nothing was changed." };
+        }
+    });
     server.register("tool.clusterScan", wrapToolHandler(handleClusterScan, "cluster_scan"));
     server.register("tool.whatIsMissing", wrapToolHandler(handleWhatIsMissing, "what_is_missing"));
     server.register("tool.createSkill", wrapToolHandler(handleCreateSkill, "create_skill"));

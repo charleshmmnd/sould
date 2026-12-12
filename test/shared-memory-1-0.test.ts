@@ -58,7 +58,7 @@ describe("who may read what", () => {
     }
   });
   it("a restricted agent gets the shared-memory tools and no others", () => {
-    expect([...RESTRICTED_AGENT_TOOLS].sort()).toEqual(["desk", "import_memories", "recall", "record_finding", "supersede"]);
+    expect([...RESTRICTED_AGENT_TOOLS].sort()).toEqual(["desk", "import_memories", "owner_approval", "recall", "record_finding", "supersede"]);
   });
   it("only known privacy classes are accepted", () => {
     expect(cleanPrivacy(" Legal ")).toBe("legal");
@@ -68,9 +68,9 @@ describe("who may read what", () => {
 });
 
 describe("contribution fields", () => {
-  it("reads source, original date, confidence, confirmation and privacy", () => {
+  it("reads source, original date, confidence and privacy, and never takes a confirmation on the caller's word", () => {
     expect(readContribution({ source: " chatgpt-memory ", original_date: "2025-03-14", confidence: 1.7, charles_confirmed: true, privacy: "family" }))
-      .toEqual({ source: "chatgpt-memory", originalDate: "2025-03-14", confidence: 1, charlesConfirmed: true, privacy: "family" });
+      .toEqual({ source: "chatgpt-memory", originalDate: "2025-03-14", confidence: 1, privacy: "family" });
   });
   it("drops what is not usable", () => {
     expect(readContribution({ original_date: "last spring", confidence: "high", charles_confirmed: "yes", privacy: "top-secret" })).toEqual({});
@@ -196,14 +196,16 @@ describe("record_finding contributions", () => {
     const arg = (state.store.stampProvenance as ReturnType<typeof vi.fn>).mock.calls[0]![1];
     expect(arg.verified).toBe(false);
   });
-  it("carries source, date, confirmation and privacy into the record", async () => {
+  it("carries source, date and privacy into the record, and a claimed confirmation is not stored", async () => {
     const state = mockState(undefined);
-    await handleRecordFinding(state, session("astra"), {
+    const out = JSON.parse(await body(handleRecordFinding(state, session("astra"), {
       finding_type: "preference", text: "He wants premium sites with motion, never a template.", source: "chatgpt-memory",
       original_date: "2025-06-01", charles_confirmed: true, privacy: "business", confidence: 0.9,
-    });
+    })));
     const arg = (state.store.stampProvenance as ReturnType<typeof vi.fn>).mock.calls[0]![1];
-    expect(arg).toMatchObject({ author: "astra", source: "chatgpt-memory", originalDate: "2025-06-01", charlesConfirmed: true, privacy: "business", confidence: 0.9 });
+    expect(arg).toMatchObject({ author: "astra", source: "chatgpt-memory", originalDate: "2025-06-01", privacy: "business", confidence: 0.9 });
+    expect(arg.charlesConfirmed).toBeUndefined();
+    expect(out.owner_note).toContain("a claim is not an approval");
   });
 });
 

@@ -56,6 +56,8 @@ const NODE_TABLES = [
   "maturity_stage", "pending_work", "turn_score",
   "embedding_cache", "maintenance_runs", "turn_archive",
   "desk_item",
+  "owner_approval",
+  "owner_use",
 ];
 
 /** Edge (RELATION) tables — MUST match scripts/backup-jsonl.mjs EDGE_TABLES.

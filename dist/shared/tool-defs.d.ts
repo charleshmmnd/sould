@@ -266,7 +266,11 @@ export declare const MCP_TOOLS: readonly [{
             };
             readonly charles_confirmed: {
                 readonly type: "boolean";
-                readonly description: "true only if Charles himself confirmed it. Put his words in evidence.";
+                readonly description: "Not enough by itself any more: a record is marked confirmed by Charles only with approval_id.";
+            };
+            readonly approval_id: {
+                readonly type: "string";
+                readonly description: "An approval Charles granted on the owner page for exactly this action (see owner_approval). The only way anything is recorded as confirmed or decided by him.";
             };
             readonly privacy: {
                 readonly type: "string";
@@ -348,7 +352,11 @@ export declare const MCP_TOOLS: readonly [{
             };
             readonly charles_confirmed: {
                 readonly type: "boolean";
-                readonly description: "true only if Charles himself said the old belief is wrong. Without it, a record written by another agent is not replaced: both are kept and marked disputed.";
+                readonly description: "Not enough by itself any more. A record written by another agent is replaced only with approval_id; without it both are kept and marked disputed.";
+            };
+            readonly approval_id: {
+                readonly type: "string";
+                readonly description: "An approval Charles granted on the owner page for exactly this action (see owner_approval). The only way anything is recorded as confirmed or decided by him.";
             };
         };
         readonly required: readonly ["old_text", "new_text"];
@@ -516,7 +524,7 @@ export declare const MCP_TOOLS: readonly [{
                         };
                         readonly charles_confirmed: {
                             readonly type: "boolean";
-                            readonly description: "true only if Charles himself confirmed it.";
+                            readonly description: "Ignored here: confirm a single memory with record_finding and an approval_id.";
                         };
                         readonly evidence: {
                             readonly type: "string";
@@ -592,7 +600,65 @@ export declare const MCP_TOOLS: readonly [{
             };
             readonly charles_said: {
                 readonly type: "string";
-                readonly description: "For close. Charles's own words, required to close an item that is waiting for him";
+                readonly description: "For close. Charles's own words, kept as a note. They do not decide anything by themselves";
+            };
+            readonly approval_id: {
+                readonly type: "string";
+                readonly description: "For close. Required to close an item that waits for Charles, or a review nobody else agreed: an approval he granted (owner_approval, kind desk_decision, the same id and resolution)";
+            };
+        };
+        readonly required: readonly ["action"];
+    };
+}, {
+    readonly name: "owner_approval";
+    readonly description: "Ask Charles to approve one exact action, or see what is waiting. A flag or a quote saying he approved is not an approval: he reads the exact content on the owner page and answers with a passphrase only he has. request = ask (nothing is approved by asking); status = one request; list = requests by status. Kinds: confirm_memory (text), replace_belief (old_text, new_text), privacy_apply (classes), desk_decision (id, resolution). When he has approved, pass the approval_id to the tool that does the action. It fits only the content he approved, and only once.";
+    readonly inputSchema: {
+        readonly type: "object";
+        readonly properties: {
+            readonly action: {
+                readonly type: "string";
+                readonly enum: readonly ["request", "status", "list"];
+                readonly description: "request, status or list";
+            };
+            readonly kind: {
+                readonly type: "string";
+                readonly enum: readonly ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision"];
+                readonly description: "For request: what he is asked to approve";
+            };
+            readonly text: {
+                readonly type: "string";
+                readonly description: "For confirm_memory: the exact memory text";
+            };
+            readonly old_text: {
+                readonly type: "string";
+                readonly description: "For replace_belief";
+            };
+            readonly new_text: {
+                readonly type: "string";
+                readonly description: "For replace_belief";
+            };
+            readonly classes: {
+                readonly type: "array";
+                readonly items: {
+                    readonly type: "string";
+                };
+                readonly description: "For privacy_apply";
+            };
+            readonly id: {
+                readonly type: "string";
+                readonly description: "For desk_decision: the desk item. For status: the approval id";
+            };
+            readonly resolution: {
+                readonly type: "string";
+                readonly description: "For desk_decision: what closing it will say";
+            };
+            readonly note: {
+                readonly type: "string";
+                readonly description: "For request: one or two sentences on why you are asking. Shown to him as your words";
+            };
+            readonly status: {
+                readonly type: "string";
+                readonly description: "For list: pending, granted, denied, used or all. Default pending";
             };
         };
         readonly required: readonly ["action"];
@@ -606,7 +672,7 @@ export declare const MCP_TOOLS: readonly [{
             readonly action: {
                 readonly type: "string";
                 readonly enum: readonly ["report", "propose", "apply", "set"];
-                readonly description: "report, propose (dry run), apply (needs charles_said), or set (one memory)";
+                readonly description: "report, propose (dry run), apply (needs approval_id), or set (one memory)";
             };
             readonly classes: {
                 readonly type: "array";
@@ -617,7 +683,11 @@ export declare const MCP_TOOLS: readonly [{
             };
             readonly charles_said: {
                 readonly type: "string";
-                readonly description: "For apply: Charles's own words approving it";
+                readonly description: "For apply: Charles's own words, kept as a note";
+            };
+            readonly approval_id: {
+                readonly type: "string";
+                readonly description: "For apply: an approval he granted (owner_approval, kind privacy_apply, the same classes)";
             };
             readonly id: {
                 readonly type: "string";

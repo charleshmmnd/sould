@@ -118,6 +118,8 @@ export const IPC_METHODS = [
   "tool.importMemories",
   "tool.resources",
   "tool.privacy",
+  "tool.ownerApproval",
+  "owner.page",
   "tool.updateSkill",
 
   // ── Claude Code hook handlers (mirror src/hook-handlers/*.ts) ──

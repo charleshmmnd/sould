@@ -108,11 +108,14 @@ describe("independent review", () => {
     await expect(deskReply(store, claude, { id: item.id, body: "one more thing" })).rejects.toThrow(/waiting for Charles/);
     expect(deskFull(after)).toContain("show him both positions");
   });
-  it("an item waiting for Charles closes only with his words", async () => {
+  it("an item waiting for Charles closes only with his own approval, never on quoted words", async () => {
     const item = await deskPost(store, claude, review);
     for (let i = 0; i < DESK_MAX_ROUNDS; i++) await deskReply(store, i % 2 ? claude : codex, { id: item.id, verdict: "disagree", body: `round ${i}` });
-    await expect(deskClose(store, claude, { id: item.id, resolution: "I am right, closing." })).rejects.toThrow(/charles_said/);
-    const closed = await deskClose(store, claude, { id: item.id, resolution: "146 stands.", charles_said: "its 146, the reunion counts" });
+    await expect(deskClose(store, claude, { id: item.id, resolution: "I am right, closing." })).rejects.toThrow(/approval_id/);
+    // His words typed in by an agent decide nothing (the 0.12 rule let this close it).
+    await expect(deskClose(store, claude, { id: item.id, resolution: "146 stands.", charles_said: "its 146, the reunion counts" })).rejects.toThrow(/approval_id/);
+    // The tool passes ownerApproved only after spending an approval he granted (test/owner-1-0.test.ts).
+    const closed = await deskClose(store, claude, { id: item.id, resolution: "146 stands.", charles_said: "its 146, the reunion counts" }, { ownerApproved: true });
     expect(closed).toMatchObject({ status: "closed", charles_said: "its 146, the reunion counts" });
   });
   it("a review nobody else agreed cannot be closed by its asker alone", async () => {

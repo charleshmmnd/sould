@@ -54,6 +54,8 @@ const NODE_TABLES = [
   "maturity_stage", "pending_work", "turn_score",
   "embedding_cache", "maintenance_runs", "turn_archive",
   "desk_item",
+  "owner_approval",
+  "owner_use",
 ];
 
 /** Edge tables (RELATION tables in schema.surql). */

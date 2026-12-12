@@ -4,15 +4,18 @@
  *   report   how many memories are in each class, and how many have none
  *   propose  a dry run: read every unclassified memory, suggest a class by word rules
  *            (src/engine/privacy-classify.ts), and show counts and samples. Changes nothing.
- *   apply    write the suggested class onto the memories, for the classes named. Needs
- *            Charles's own words in charles_said: what is shared is his decision, and this
- *            is the step that makes records readable by an agent outside the machine.
+ *   apply    write the suggested class onto the memories, for the classes named. Needs an
+ *            approval Charles granted for those classes (src/engine/owner.ts): what is shared
+ *            is his decision, and this is the step that makes records readable by an agent
+ *            outside the machine.
  *   set      put one class on one memory by id (a record can be re-classed here).
  *
  * Local agents only. An agent without full access is never offered this tool.
  */
 import { accessFor, cleanPrivacy, PRIVACY_CLASSES } from "../engine/access.js";
 import { addToProposal, emptyProposal } from "../engine/privacy-classify.js";
+import { ownerCheck, OWNER_PAGE_HINT } from "./owner.js";
+import { OwnerError } from "../engine/owner.js";
 const say = (text) => ({ content: [{ type: "text", text }] });
 export const PRIVACY_PAGE = 1000;
 export const PRIVACY_MAX_PAGES = 60;
@@ -44,22 +47,34 @@ export async function handlePrivacy(state, session, args) {
         const p = await scan(store);
         const order = [...PRIVACY_CLASSES, "unclassified"].filter((c) => p.counts[c]);
         const parts = order.map((c) => `${c}: ${p.counts[c]}\n${(p.samples[c] ?? []).map((s) => `    - ${s}`).join("\n")}`);
-        return say(`Dry run. ${p.scanned} unclassified memories read, nothing changed.\nSuggested class, count, and samples:\n\n${parts.join("\n\n")}\n\nTo write these, call apply with the classes to write and Charles's words in charles_said.`);
+        return say(`Dry run. ${p.scanned} unclassified memories read, nothing changed.\nSuggested class, count, and samples:\n\n${parts.join("\n\n")}\n\nTo write these, ask Charles with owner_approval (kind privacy_apply, the classes to write), then call apply with those classes and the approval_id.`);
     }
     if (action === "apply") {
         const said = typeof args.charles_said === "string" ? args.charles_said.trim() : "";
-        if (said.length < 3)
-            return say("apply needs Charles's own words in charles_said. What is shared with other agents is his decision.");
         const want = (Array.isArray(args.classes) ? args.classes : []).map((c) => cleanPrivacy(c)).filter(Boolean);
         if (want.length === 0)
             return say(`apply needs "classes": which suggested classes to write (any of ${PRIVACY_CLASSES.join(", ")}).`);
+        // What is shared with other agents is Charles's decision, and his words typed in by an agent
+        // are not his decision (1.0). It takes an approval he granted for exactly these classes.
+        let approvalId = "";
+        try {
+            const owner = await ownerCheck(state, session, { ...args, charles_said: "" }, "privacy_apply", { classes: want });
+            if (!owner.confirmed)
+                return say(`apply needs approval_id: an approval Charles granted for these classes. Ask with owner_approval (action "request", kind "privacy_apply", classes ${JSON.stringify(want)}). ${OWNER_PAGE_HINT}`);
+            approvalId = owner.approvalId ?? "";
+        }
+        catch (e) {
+            if (e instanceof OwnerError)
+                return say(`Nothing changed. Owner approval: ${e.message}`);
+            throw e;
+        }
         const p = await scan(store);
         const done = [];
         for (const cls of want) {
             const ids = (p.ids[cls] ?? []).filter((id) => ID_RE.test(id));
             for (let i = 0; i < ids.length; i += 200) {
                 // WHERE privacy IS NONE: a class someone already set is never overwritten here.
-                await store.queryExec(`UPDATE ${ids.slice(i, i + 200).join(", ")} SET privacy = $cls, privacy_set_by = $by, privacy_basis = $basis WHERE privacy IS NONE`, { cls, by: session.agent || "claude-code", basis: `word rules, applied on Charles's say: ${said.slice(0, 300)}` });
+                await store.queryExec(`UPDATE ${ids.slice(i, i + 200).join(", ")} SET privacy = $cls, privacy_set_by = $by, privacy_basis = $basis WHERE privacy IS NONE`, { cls, by: session.agent || "claude-code", basis: `word rules, applied under ${approvalId}${said ? `; note: ${said.slice(0, 300)}` : ""}` });
             }
             done.push(`${cls}: ${ids.length}`);
         }

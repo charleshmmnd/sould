@@ -11,7 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server as HttpServer } from "node:http";
-import { GatewayAuth, remoteAgentName, escapeHtml, MAX_BAD_CODES } from "../src/gateway/auth.js";
+import { GatewayAuth, remoteAgentName, escapeHtml } from "../src/gateway/auth.js";
+import { OwnerKey, MAX_BAD_TRIES, approvalRequest, approvalRead, approvalList } from "../src/engine/owner.js";
+import { handleOwnerPage, setOwnerKeyForTests } from "../src/tools/owner.js";
+import { FakeOwnerStore } from "./helpers/fake-owner-store.js";
+import type { GlobalPluginState, SessionState } from "../src/engine/state.js";
 import { buildApp, forwardToolCall, gatewayTools, versionAtLeast, MIN_DAEMON_VERSION, type DaemonCall } from "../src/gateway/index.js";
 
 describe("small rules", () => {
@@ -21,11 +25,11 @@ describe("small rules", () => {
   });
   it("offers five tools, and only recall is marked read-only", () => {
     const tools = gatewayTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["desk", "import_memories", "recall", "record_finding", "supersede"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["desk", "import_memories", "owner_approval", "recall", "record_finding", "supersede"]);
     expect(tools.filter((t) => (t.annotations as { readOnlyHint: boolean }).readOnlyHint).map((t) => t.name)).toEqual(["recall"]);
   });
   it("compares daemon versions", () => {
-    expect(MIN_DAEMON_VERSION).toMatch(/^0\.12\.\d+$/);
+    expect(MIN_DAEMON_VERSION).toMatch(/^0\.13\.\d+$/);
     expect(versionAtLeast(MIN_DAEMON_VERSION, MIN_DAEMON_VERSION)).toBe(true);
     expect(versionAtLeast("1.0.0", MIN_DAEMON_VERSION)).toBe(true);
     expect(versionAtLeast("0.11.9", MIN_DAEMON_VERSION)).toBe(false);
@@ -48,6 +52,8 @@ describe("small rules", () => {
 
 describe("the whole sign-in, over HTTP", () => {
   let dir: string;
+  let ownerKeyDir: string;
+  let ownerStore: FakeOwnerStore;
   let auth: GatewayAuth;
   let http: HttpServer;
   let base: string;
@@ -57,7 +63,15 @@ describe("the whole sign-in, over HTTP", () => {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "sould-gw-"));
     auth = new GatewayAuth(dir);
-    const call: DaemonCall = async (method, params) => { calls.push({ method, params }); return { content: [{ type: "text", text: `daemon answered ${method}` }] }; };
+    // The owner page's calls go to the real handler over an in-memory store, so the passphrase
+    // is checked by the same code the daemon runs. Every other call gets a stand-in answer.
+    ownerStore = new FakeOwnerStore();
+    ownerKeyDir = mkdtempSync(join(tmpdir(), "sould-gw-owner-"));
+    setOwnerKeyForTests(new OwnerKey(ownerKeyDir));
+    const call: DaemonCall = async (method, params) => {
+      if (method === "owner.page") return (await handleOwnerPage({ store: ownerStore } as unknown as GlobalPluginState, {} as SessionState, (params as { args: Record<string, unknown> }).args)) as never;
+      calls.push({ method, params }); return { content: [{ type: "text", text: `daemon answered ${method}` }] };
+    };
     // Port 0: the system picks a free one, then the app is rebuilt with the right issuer.
     const probe = buildApp({ auth, call, issuer: new URL("http://127.0.0.1:1"), port: 0 }).listen(0, "127.0.0.1");
     await new Promise((r) => probe.once("listening", r));
@@ -67,7 +81,9 @@ describe("the whole sign-in, over HTTP", () => {
     http = buildApp({ auth, call, issuer: new URL(base), port }).listen(port, "127.0.0.1");
     await new Promise((r) => http.once("listening", r));
   });
-  afterAll(async () => { await new Promise((r) => http.close(r)); rmSync(dir, { recursive: true, force: true }); });
+  afterAll(async () => { await new Promise((r) => http.close(r)); rmSync(dir, { recursive: true, force: true }); rmSync(ownerKeyDir, { recursive: true, force: true }); setOwnerKeyForTests(null); });
+  const PASS = "blue heron at low tide";
+  const form = (path: string, body: Record<string, string>) => fetch(`${base}${path}`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) });
 
   const ownerCode = () => readFileSync(join(dir, "owner-code"), "utf8").trim();
   const rpc = (token: string | null, body: unknown) => fetch(`${base}/mcp`, {
@@ -87,9 +103,9 @@ describe("the whole sign-in, over HTTP", () => {
     const html = await r.text();
     return { status: r.status, html, request: html.match(/name="request" value="([^"]+)"/)?.[1] ?? "" };
   }
-  const approve = (request: string, code: string, agent = "astra") => fetch(`${base}/approve`, {
+  const approve = (request: string, passphrase: string, agent = "astra") => fetch(`${base}/approve`, {
     method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ request, code, agent }),
+    body: new URLSearchParams({ request, passphrase, agent }),
   });
   const pkce = () => { const verifier = randomBytes(32).toString("base64url"); return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") }; };
   const tokenCall = (form: Record<string, string>) => fetch(`${base}/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form) });
@@ -117,16 +133,66 @@ describe("the whole sign-in, over HTTP", () => {
     expect(calls).toEqual([]);
   });
 
-  it("a wrong approval code grants nothing, and a local agent name is refused", async () => {
+  it("the owner page: first set-up needs the code from his own computer, then only the passphrase opens it", async () => {
+    const first = await (await fetch(`${base}/owner`)).text();
+    expect(first).toContain("Set your owner passphrase");
+    expect(first).not.toContain(ownerCode());
+    // nothing can be approved before a passphrase exists
+    const { client_id } = await register();
+    const early = await askApproval(client_id, pkce().challenge);
+    expect((await approve(early.request, ownerCode())).status).toBe(400);
+    // set-up: a wrong code, then mismatched passphrases, then the real thing
+    expect((await form("/owner/setup", { code: "not-the-code", next: PASS, again: PASS })).status).toBe(400);
+    expect((await form("/owner/setup", { code: ownerCode(), next: PASS, again: PASS + "x" })).status).toBe(400);
+    expect((await form("/owner/setup", { code: ownerCode(), next: "short", again: "short" })).status).toBe(400);
+    const set = await form("/owner/setup", { code: ownerCode(), next: PASS, again: PASS });
+    expect(set.status).toBe(200);
+    expect(await set.text()).toContain("Passphrase set");
+    // a second set-up is refused, even with the code
+    expect((await form("/owner/setup", { code: ownerCode(), next: "another passphrase", again: "another passphrase" })).status).toBe(400);
+    expect(await (await fetch(`${base}/owner`)).text()).not.toContain("Set your owner passphrase");
+  });
+
+  it("the owner page: nothing is listed before the passphrase, and he approves or denies what he reads", async () => {
+    const ask = await approvalRequest(ownerStore, "codex", { kind: "confirm_memory", text: "Charles said <b>publish</b> the snowman book on Friday.", note: "From this morning." });
+    const other = await approvalRequest(ownerStore, "claude-code", { kind: "privacy_apply", classes: ["business"] });
+    expect(await (await fetch(`${base}/owner`)).text()).not.toContain("snowman");
+    const shut = await form("/owner/open", { passphrase: "not his passphrase" });
+    expect(shut.status).toBe(401);
+    expect(await shut.text()).not.toContain("snowman");
+    const open = await form("/owner/open", { passphrase: PASS });
+    const html = await open.text();
+    expect(open.status).toBe(200);
+    expect(html).toContain("Charles said &lt;b&gt;publish&lt;/b&gt; the snowman book on Friday.");
+    expect(html).toContain("codex asks you to approve this");
+    expect(html).not.toContain(PASS);
+    const s = html.match(/name="s" value="([^"]+)"/)![1]!;
+    // a made-up page handle decides nothing
+    expect((await form("/owner/decide", { s: "made-up", id: ask.id, decision: "approve" })).status).toBe(401);
+    expect((await approvalRead(ownerStore, ask.id)).status).toBe("pending");
+    expect(await (await form("/owner/decide", { s, id: ask.id, decision: "approve" })).text()).toContain("Approved.");
+    expect(await (await form("/owner/decide", { s, id: other.id, decision: "deny" })).text()).toContain("Denied.");
+    expect((await approvalRead(ownerStore, ask.id)).status).toBe("granted");
+    expect((await approvalRead(ownerStore, other.id)).status).toBe("denied");
+    // locking the page ends the handle
+    await form("/owner/close", { s });
+    expect((await form("/owner/decide", { s, id: ask.id, decision: "deny" })).status).toBe(401);
+  });
+
+  it("a wrong passphrase grants nothing, the old code file grants nothing, and a local agent name is refused", async () => {
     const { client_id } = await register();
     const { request, html, status } = await askApproval(client_id, pkce().challenge);
     expect(status).toBe(200);
     expect(html).toContain("ChatGPT &lt;test&gt;");
     expect(html).not.toContain(ownerCode());
-    const wrong = await approve(request, "not-the-code");
+    const wrong = await approve(request, "not-the-passphrase");
     expect(wrong.status).toBe(400);
     expect(wrong.headers.get("location")).toBeNull();
-    const local = await approve(request, ownerCode(), "claude-code");
+    // the code in the file every local agent can read no longer connects an app
+    const byFile = await approve(request, ownerCode());
+    expect(byFile.status).toBe(400);
+    expect(byFile.headers.get("location")).toBeNull();
+    const local = await approve(request, PASS, "claude-code");
     expect(local.status).toBe(400);
     expect(await local.text()).toContain("agent name cannot be used");
   });
@@ -135,8 +201,12 @@ describe("the whole sign-in, over HTTP", () => {
     const { client_id } = await register();
     const { verifier, challenge } = pkce();
     const { request } = await askApproval(client_id, challenge);
-    const ok = await approve(request, ownerCode(), "Astra");
+    const ok = await approve(request, PASS, "Astra");
     expect(ok.status).toBe(302);
+    // the connection is on record as approved by the owner, for this app and this name
+    const record = (await approvalList(ownerStore, "used")).find((a) => a.kind === "connect_app")!;
+    expect(record.shown).toContain('"ChatGPT <test>');
+    expect(record.shown).toContain('as the agent "astra"');
     const back = new URL(ok.headers.get("location")!);
     expect(back.origin + back.pathname).toBe(redirect);
     expect(back.searchParams.get("state")).toBe("st-1");
@@ -162,7 +232,7 @@ describe("the whole sign-in, over HTTP", () => {
     expect(((await init.json()) as { result: { serverInfo: { name: string } } }).result.serverInfo.name).toBe("sould");
 
     const list = (await (await rpc(tok.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" })).json()) as { result: { tools: Array<{ name: string }> } };
-    expect(list.result.tools.map((t) => t.name).sort()).toEqual(["desk", "import_memories", "recall", "record_finding", "supersede"]);
+    expect(list.result.tools.map((t) => t.name).sort()).toEqual(["desk", "import_memories", "owner_approval", "recall", "record_finding", "supersede"]);
 
     const res = (await (await rpc(tok.access_token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "recall", arguments: { query: "snowman book" } } })).json()) as { result: { content: Array<{ text: string }> } };
     expect(res.result.content[0]!.text).toBe("daemon answered tool.recall");
@@ -192,11 +262,11 @@ describe("the whole sign-in, over HTTP", () => {
     expect((await rpc(tok2.access_token, { jsonrpc: "2.0", id: 6, method: "tools/list" })).status).toBe(401);
   });
 
-  it("locks approval after repeated wrong codes, even for the right one", async () => {
+  it("locks approval after repeated wrong passphrases, even for the right one", async () => {
     const { client_id } = await register();
     const { request } = await askApproval(client_id, pkce().challenge);
-    for (let i = 0; i < MAX_BAD_CODES; i++) expect((await approve(request, `wrong-${i}`)).status).toBe(400);
-    const locked = await approve(request, ownerCode());
+    for (let i = 0; i < MAX_BAD_TRIES; i++) expect((await approve(request, `wrong-${i}`)).status).toBe(400);
+    const locked = await approve(request, PASS);
     expect(locked.status).toBe(400);
     expect(await locked.text()).toContain("locked");
   });

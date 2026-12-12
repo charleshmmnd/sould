@@ -22,7 +22,7 @@ export const PRIVACY_CLASSES = ["general", "business", "personal", "family", "le
 export const LOCAL_AGENTS = new Set(["claude-code", "codex"]);
 const REMOTE_DEFAULT = ["general", "business"];
 /** The tools an agent without full access may call. Each one applies the access check itself. */
-export const RESTRICTED_AGENT_TOOLS = new Set(["recall", "record_finding", "import_memories", "supersede", "desk"]);
+export const RESTRICTED_AGENT_TOOLS = new Set(["recall", "record_finding", "import_memories", "supersede", "desk", "owner_approval"]);
 export function cleanPrivacy(v) {
     const s = typeof v === "string" ? v.trim().toLowerCase() : "";
     return PRIVACY_CLASSES.includes(s) ? s : "";

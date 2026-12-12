@@ -8,6 +8,7 @@ import { suggestClass, addToProposal, emptyProposal } from "../src/engine/privac
 import { handlePrivacy } from "../src/tools/privacy.js";
 import { _resetAccessCache } from "../src/engine/access.js";
 import type { GlobalPluginState, SessionState } from "../src/engine/state.js";
+import { actionContent, digestOf } from "../src/engine/owner.js";
 
 describe("the word rules lean private", () => {
   it("a work note that mentions the case is legal, not business", () => {
@@ -93,15 +94,21 @@ describe("the privacy tool", () => {
     expect(out).toContain("unclassified: 1");
     expect(queryExec).not.toHaveBeenCalled();
   });
-  it("apply refuses without Charles's words, and without classes", async () => {
+  it("apply refuses without Charles's approval, even with his words quoted, and without classes", async () => {
     const { state, queryExec } = make();
-    expect(await text(handlePrivacy(state, session("claude-code"), { action: "apply", classes: ["business"] }))).toContain("Charles's own words");
+    expect(await text(handlePrivacy(state, session("claude-code"), { action: "apply", classes: ["business"] }))).toContain("needs approval_id");
+    expect(await text(handlePrivacy(state, session("claude-code"), { action: "apply", classes: ["business"], charles_said: "yes share the business ones" }))).toContain("needs approval_id");
     expect(await text(handlePrivacy(state, session("claude-code"), { action: "apply", charles_said: "yes share the business ones" }))).toContain('needs "classes"');
     expect(queryExec).not.toHaveBeenCalled();
   });
   it("apply writes only the classes named, only where no class is set, and skips a malformed id", async () => {
-    const { state, queryExec } = make();
-    const out = await text(handlePrivacy(state, session("claude-code"), { action: "apply", classes: ["business"], charles_said: "yes share the business ones" }));
+    const { state, queryExec, queryFirst } = make();
+    // An approval Charles granted for exactly these classes (how it gets granted: test/owner-1-0.test.ts).
+    const approval = { id: "owner_approval:a1", kind: "privacy_apply", status: "granted", expires_at: Date.now() + 60_000, shown: "",
+      digest: digestOf("privacy_apply", actionContent("privacy_apply", { classes: ["business"] })) };
+    const plain = queryFirst.getMockImplementation()!;
+    queryFirst.mockImplementation(async (sql: string) => (sql.includes("owner_approval") ? [approval] : plain(sql)) as never);
+    const out = await text(handlePrivacy(state, session("claude-code"), { action: "apply", classes: ["business"], charles_said: "yes share the business ones", approval_id: "owner_approval:a1" }));
     expect(out).toContain("business: 2");
     expect(queryExec).toHaveBeenCalledTimes(1);
     const [sql, bind] = queryExec.mock.calls[0]! as unknown as [string, Record<string, string>];
@@ -109,7 +116,7 @@ describe("the privacy tool", () => {
     expect(sql).toContain("WHERE privacy IS NONE");
     expect(sql).not.toContain("memory:l1");
     expect(bind.cls).toBe("business");
-    expect(bind.basis).toContain("yes share the business ones");
+    expect(bind.basis).toContain("owner_approval:a1");
   });
   it("set classes one memory and checks its inputs", async () => {
     const { state, queryExec } = make();
