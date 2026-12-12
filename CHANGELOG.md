@@ -4,6 +4,23 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-12
+
+Groundwork for 1.0: a second model on the same memory, so each can review the other.
+
+### Added
+- **A second host can join the same memory.** `scripts/sould-mcp-any-host.sh` starts the tool client for a host that is not Claude Code (OpenAI Codex first), from the newest installed plugin, against the same daemon. Set `SOULD_AGENT` to say who it is.
+- **A saved finding says who wrote it.** The tool client sends its host and, when known, its model with every call. `record_finding` stamps `author`, `author_model` and `verify_status`, and takes two new optional arguments: `verified` (true only when the writer checked the claim itself) and `evidence`. Anything else is stored as assumed. The first writer keeps authorship when another model saves the same text, so two models repeating one claim read as one source. `recall` prints the author and verified or assumed beside a memory.
+- **`desk` tool: the shared desk.** Either model posts a task, a question, or a claim for the other to check independently. The rules are enforced in code: a review cannot be agreed by the agent that asked for it, agreeing needs evidence of the agent's own check, three disputed rounds and the item stops and waits for the user, an item waiting for the user closes only with the user's words on it, and a task has one owner. The desk only records; it sends, publishes, deploys and spends nothing.
+- **`resources` tool: resource accountability.** `report` reads disk, memory, load and what Sould itself holds on the machine the memory runs on; `check` answers whether a job writing N megabytes fits with a reserve left. A disk that cannot be read is a no.
+
+### Fixed
+- **Subject briefs were set off by text that was never about the work.** On one working day 13 of 17 briefs came from a weekday in a commit message, a bot name in a user agent, the name of an ssh key file, inline code, or an ordinary word in the description of a command. A shell command now contributes its programs, hosts, paths and addresses only, and a description contributes only names.
+
+### Notes
+- Records written before this version have no author and read as before. Nothing is backfilled or guessed.
+- The new `desk_item` table is included in the JSON-Lines backup and restore scripts.
+
 ## [0.10.18] - 2026-11-13
 
 ### Fixed
