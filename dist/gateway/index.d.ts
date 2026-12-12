@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+/**
+ * Sould gateway (1.0 shared memory): the door a model outside this machine comes through.
+ *
+ * ChatGPT can only add a tool server it reaches over HTTPS with an OAuth sign-in. This process
+ * is that server. It holds no memory itself: every tool call is passed to the running Sould
+ * daemon with the agent name the owner approved, and the daemon decides what that name may
+ * read. Design rules:
+ *
+ *   - it listens on this machine only (127.0.0.1). Making it reachable from outside is a
+ *     separate, deliberate step the owner takes (a tunnel or a proxy with a certificate), and
+ *     then SOULD_GATEWAY_PUBLIC_URL must name the public address;
+ *   - no tool is served without a token, and no token exists without the owner's approval;
+ *   - it serves five tools and refuses the rest before the daemon is asked;
+ *   - it refuses to start against a daemon too old to apply the access rules, because an old
+ *     daemon would ignore the agent name and answer as if the owner were asking.
+ *
+ * Environment: SOULD_GATEWAY_PORT (default 19780), SOULD_GATEWAY_PUBLIC_URL (https address the
+ * outside world uses, when exposed), SOULD_GATEWAY_DIR (default ~/.sould/gateway).
+ */
+import { GatewayAuth } from "./auth.js";
+/** The first daemon version that applies per-agent access rules. */
+export declare const MIN_DAEMON_VERSION = "0.12.0";
+export declare const GATEWAY_VERSION = "0.12.0";
+export declare function versionAtLeast(have: string, need: string): boolean;
+/** The tools a signed-in remote agent is offered, with the hints ChatGPT reads. */
+export declare function gatewayTools(): Array<Record<string, unknown>>;
+export type DaemonCall = (method: string, params: Record<string, unknown>) => Promise<{
+    content: Array<{
+        type: "text";
+        text: string;
+    }>;
+}>;
+/** One tool call from a remote agent: checked here, then passed to the daemon under its name. */
+export declare function forwardToolCall(call: DaemonCall, agentRaw: unknown, sessionId: string, name: string, args: Record<string, unknown>): Promise<{
+    content: Array<{
+        type: "text";
+        text: string;
+    }>;
+}>;
+export interface GatewayOpts {
+    auth: GatewayAuth;
+    call: DaemonCall;
+    issuer: URL;
+    port: number;
+    allowedHosts?: string[];
+}
+export declare function buildApp(opts: GatewayOpts): Express;

@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+# Starts the Sould gateway: the HTTP door (with owner-approved sign-in) that a model outside
+# this machine, such as ChatGPT, uses to reach the same memory as Claude Code and Codex.
+#
+# It listens on 127.0.0.1 only. Nothing outside this computer can reach it until the owner
+# puts a tunnel or an HTTPS proxy in front of it and sets SOULD_GATEWAY_PUBLIC_URL to that
+# address. No tool is served without a token, and no token is issued until the owner types
+# the approval code from ~/.sould/gateway/owner-code into the approval page.
+#
+#   sh scripts/sould-gateway.sh                 start (port 19780, or SOULD_GATEWAY_PORT)
+#   sh scripts/sould-gateway.sh --revoke-all    forget every approved app and token
+set -eu
+CACHE="${SOULD_PLUGIN_CACHE:-$HOME/.claude/plugins/cache/sould-marketplace/sould}"
+VER="$(ls "$CACHE" 2>/dev/null | sort -V | tail -1)"
+[ -n "$VER" ] || { echo "sould: no installed plugin under $CACHE" >&2; exit 1; }
+[ -f "$CACHE/$VER/dist/gateway/index.js" ] || { echo "sould: installed version $VER has no gateway (needs 0.12.0 or newer)" >&2; exit 1; }
+exec node "$CACHE/$VER/dist/gateway/index.js" "$@"

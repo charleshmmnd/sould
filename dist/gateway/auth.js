@@ -1,0 +1,228 @@
+/**
+ * Sign-in for the Sould gateway (1.0 shared memory).
+ *
+ * A model outside this machine (ChatGPT is the first) can only reach the memory through the
+ * gateway, and only after the owner has approved that one app in his own browser. This file is
+ * the approval and the tokens:
+ *
+ *   - an app registers itself (the standard dynamic registration ChatGPT uses);
+ *   - it sends the owner to the approval page, which names the app and asks for the owner's
+ *     approval code. The code is made on first start and kept in a file only the owner's
+ *     account can read. Nothing is granted without it, and repeated wrong codes lock the page;
+ *   - approval gives the app a short-lived access token and a longer refresh token, both tied
+ *     to the agent name the owner approved. Only hashes of tokens are written to disk.
+ *
+ * The agent name is what the rest of Sould uses to decide what this app may read, so it can
+ * never be one of the names that mean "runs on the owner's machine".
+ */
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { LOCAL_AGENTS } from "../engine/access.js";
+import { cleanIdentityToken } from "../shared/agent-identity.js";
+export const ACCESS_TTL_S = 3600;
+export const REFRESH_TTL_S = 60 * 24 * 3600;
+export const CODE_TTL_MS = 5 * 60_000;
+export const PENDING_TTL_MS = 10 * 60_000;
+export const MAX_CLIENTS = 40;
+export const MAX_BAD_CODES = 5;
+export const LOCK_MS = 15 * 60_000;
+const sha = (s) => createHash("sha256").update(s).digest("hex");
+const token = (bytes = 32) => randomBytes(bytes).toString("base64url");
+/** The agent name an approval may grant: a clean token that is not a local agent's name. */
+export function remoteAgentName(raw) {
+    const name = cleanIdentityToken(typeof raw === "string" ? raw : "");
+    if (!name || name === "unknown" || LOCAL_AGENTS.has(name))
+        return "";
+    return name;
+}
+export function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+export class GatewayAuth {
+    dir;
+    now;
+    clients = new Map();
+    tokens = new Map();
+    pending = new Map();
+    codes = new Map();
+    badCodes = 0;
+    lockedUntil = 0;
+    constructor(dir, now = Date.now) {
+        this.dir = dir;
+        this.now = now;
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        this.clients = new Map(Object.entries(this.readJson("clients.json", {})));
+        this.tokens = new Map(Object.entries(this.readJson("tokens.json", {})));
+        if (!existsSync(this.ownerCodeFile))
+            this.writePrivate("owner-code", token(18) + "\n");
+    }
+    get ownerCodeFile() { return join(this.dir, "owner-code"); }
+    readJson(name, fallback) {
+        try {
+            return JSON.parse(readFileSync(join(this.dir, name), "utf8"));
+        }
+        catch {
+            return fallback;
+        }
+    }
+    writePrivate(name, body) {
+        const file = join(this.dir, name);
+        writeFileSync(file, body, { mode: 0o600 });
+        try {
+            chmodSync(file, 0o600);
+        }
+        catch { /* best effort on filesystems without modes */ }
+    }
+    saveTokens() {
+        const t = this.now() / 1000;
+        for (const [k, v] of this.tokens)
+            if (v.expiresAt < t)
+                this.tokens.delete(k);
+        this.writePrivate("tokens.json", JSON.stringify(Object.fromEntries(this.tokens)));
+    }
+    // ---- the store the protocol library asks for
+    clientsStore = {
+        getClient: (id) => this.clients.get(id),
+        registerClient: (client) => {
+            if (this.clients.size >= MAX_CLIENTS)
+                throw new Error("This gateway already holds its maximum number of registered apps.");
+            this.clients.set(client.client_id, client);
+            this.writePrivate("clients.json", JSON.stringify(Object.fromEntries(this.clients)));
+            return client;
+        },
+    };
+    // ---- approval
+    /** Step one: remember the request and hand back the id the approval page posts. */
+    begin(client, params) {
+        const t = this.now();
+        for (const [k, v] of this.pending)
+            if (t - v.at > PENDING_TTL_MS)
+                this.pending.delete(k);
+        const id = token(18);
+        this.pending.set(id, { client, params, at: t });
+        return id;
+    }
+    pendingFor(id) {
+        const p = this.pending.get(id);
+        if (!p || this.now() - p.at > PENDING_TTL_MS)
+            return undefined;
+        return p;
+    }
+    /** Step two: the owner typed the code. Returns where to send the browser, or why not. */
+    approve(id, typedCode, agentRaw) {
+        const t = this.now();
+        if (t < this.lockedUntil)
+            return { error: "Too many wrong codes. Approval is locked for a few minutes." };
+        const p = this.pendingFor(id);
+        if (!p)
+            return { error: "This approval request has expired. Start again from the app." };
+        const agent = remoteAgentName(agentRaw);
+        if (!agent)
+            return { error: "That agent name cannot be used. Pick a name for this app, for example astra." };
+        let real = "";
+        try {
+            real = readFileSync(this.ownerCodeFile, "utf8").trim();
+        }
+        catch { /* treated as wrong */ }
+        const a = Buffer.from(sha(typedCode.trim()));
+        const b = Buffer.from(sha(real));
+        if (!real || !timingSafeEqual(a, b)) {
+            if (++this.badCodes >= MAX_BAD_CODES) {
+                this.lockedUntil = t + LOCK_MS;
+                this.badCodes = 0;
+            }
+            return { error: "That is not the approval code." };
+        }
+        this.badCodes = 0;
+        this.pending.delete(id);
+        const code = token(24);
+        this.codes.set(code, {
+            clientId: p.client.client_id, agent, challenge: p.params.codeChallenge,
+            redirectUri: p.params.redirectUri, resource: p.params.resource?.toString(), at: t,
+        });
+        const to = new URL(p.params.redirectUri);
+        to.searchParams.set("code", code);
+        if (p.params.state)
+            to.searchParams.set("state", p.params.state);
+        return { redirect: to.toString() };
+    }
+    challengeFor(clientId, code) {
+        const c = this.codes.get(code);
+        if (!c || c.clientId !== clientId || this.now() - c.at > CODE_TTL_MS)
+            throw new Error("invalid authorization code");
+        return c.challenge;
+    }
+    issue(clientId, agent, resource) {
+        const t = Math.floor(this.now() / 1000);
+        const access = token(), refresh = token();
+        this.tokens.set(sha(access), { kind: "access", clientId, agent, expiresAt: t + ACCESS_TTL_S, resource });
+        this.tokens.set(sha(refresh), { kind: "refresh", clientId, agent, expiresAt: t + REFRESH_TTL_S, resource });
+        this.saveTokens();
+        return { access_token: access, token_type: "bearer", expires_in: ACCESS_TTL_S, refresh_token: refresh, scope: "memory" };
+    }
+    /** A code buys tokens once. The redirect address must be the one it was issued for. */
+    exchangeCode(clientId, code, redirectUri) {
+        const c = this.codes.get(code);
+        this.codes.delete(code);
+        if (!c || c.clientId !== clientId || this.now() - c.at > CODE_TTL_MS)
+            throw new Error("invalid authorization code");
+        if (redirectUri && redirectUri !== c.redirectUri)
+            throw new Error("redirect address does not match");
+        return this.issue(clientId, c.agent, c.resource);
+    }
+    /** A refresh token is used once and replaced. */
+    exchangeRefresh(clientId, refresh) {
+        const row = this.tokens.get(sha(refresh));
+        if (!row || row.kind !== "refresh" || row.clientId !== clientId || row.expiresAt < this.now() / 1000)
+            throw new Error("invalid refresh token");
+        this.tokens.delete(sha(refresh));
+        return this.issue(clientId, row.agent, row.resource);
+    }
+    verify(access) {
+        const row = this.tokens.get(sha(access));
+        if (!row || row.kind !== "access" || row.expiresAt < this.now() / 1000 || !this.clients.has(row.clientId))
+            throw new Error("invalid access token");
+        return { token: access, clientId: row.clientId, scopes: ["memory"], expiresAt: row.expiresAt, extra: { agent: row.agent } };
+    }
+    revoke(tokenValue) {
+        if (this.tokens.delete(sha(tokenValue)))
+            this.saveTokens();
+    }
+    /** The owner's off switch: forget every app and every token. */
+    revokeAll() {
+        this.tokens.clear();
+        this.clients.clear();
+        this.codes.clear();
+        this.pending.clear();
+        this.writePrivate("tokens.json", "{}");
+        this.writePrivate("clients.json", "{}");
+    }
+    approvalPage(id, message = "") {
+        const p = this.pendingFor(id);
+        if (!p)
+            return `<!doctype html><meta charset="utf-8"><title>Sould</title><p>This approval request has expired. Start again from the app.</p>`;
+        const app = escapeHtml(String(p.client.client_name ?? "An app that gave no name"));
+        const back = escapeHtml(new URL(p.params.redirectUri).host);
+        return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Approve access to Sould</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:8vh auto;padding:0 1.2rem;color:#16181d}
+h1{font-size:1.4rem}label{display:block;margin:1rem 0 .3rem;font-weight:600}
+input{font:inherit;padding:.55rem .7rem;width:100%;box-sizing:border-box;border:1px solid #8a8f99;border-radius:6px}
+button{font:inherit;font-weight:600;margin-top:1.2rem;padding:.6rem 1.1rem;border:0;border-radius:6px;background:#16181d;color:#fff;cursor:pointer}
+.err{color:#b00020;font-weight:600}.note{color:#4a4f59;font-size:.92rem}</style></head><body>
+<h1>Approve access to your memory</h1>
+<p><strong>${app}</strong> (returning to ${back}) is asking to read and write Sould memory.</p>
+<p class="note">It will be able to search memories your access policy allows for the name below, save new ones under that name, and use the desk. It cannot replace what another agent wrote. By default it sees only records classed general or business.</p>
+${message ? `<p class="err">${escapeHtml(message)}</p>` : ""}
+<form method="post" action="/approve">
+<input type="hidden" name="request" value="${escapeHtml(id)}">
+<label for="agent">Name this app will write under</label>
+<input id="agent" name="agent" value="astra" autocomplete="off" required>
+<label for="code">Approval code</label>
+<input id="code" name="code" type="password" autocomplete="off" required autofocus>
+<p class="note">The code is in the file ${escapeHtml(this.ownerCodeFile)} on your own computer.</p>
+<button type="submit">Approve</button>
+</form></body></html>`;
+    }
+}

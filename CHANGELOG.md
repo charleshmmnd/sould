@@ -4,6 +4,22 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-12
+
+Shared memory for 1.0: several models on one memory, none able to overwrite another, the owner deciding who reads what.
+
+### Added
+- **A record says where it came from.** Besides author and verified or assumed, a memory can carry its source, the date it was first known, the date it was imported, the contributor's confidence, whether Charles confirmed it, and a privacy class. `record_finding` takes these as optional arguments and a new kind, `inference`, which is never stored as verified. `recall` prints them beside the result.
+- **Disagreements are kept, not overwritten.** A correction from a named agent that targets a record a different agent wrote no longer retires it. Both stay, both recall as `disputed`, and a `contradicts` edge ties them. It is settled by the other author on the desk or by Charles (`charles_confirmed`). An agent may still correct its own records.
+- **`import_memories` tool.** A controlled way for a model to contribute what it already knows: up to 40 items per call, each with a kind, a source and a privacy class, stored under the contributor's name as imported and assumed. An import never replaces anything; text already known keeps its first author.
+- **Privacy classes and a per-agent access policy.** Classes: general, business, personal, family, legal, financial. `~/.sould/access.json` says which classes each agent reads. With no file: Claude Code and Codex read everything, as before; any other agent reads general and business only, and nothing unclassified. The check runs where results leave the daemon. A restricted agent gets five tools (recall, record_finding, import_memories, supersede, desk), memories only (no conversation turns, files, concepts or graph neighbours), and only desk items addressed to it by name or written by it.
+- **Gateway for a model outside the machine.** `scripts/sould-gateway.sh` starts an HTTP tool server (streamable HTTP at `/mcp`) with OAuth sign-in (authorization code with PKCE, dynamic client registration, refresh tokens), which is what ChatGPT's custom tool servers require. It listens on 127.0.0.1 only; exposing it is the owner's separate step. No token is issued until the owner types an approval code, kept in a file only his account can read, into the approval page; five wrong codes lock approval for 15 minutes. Only token hashes are stored. `--revoke-all` forgets every app. It refuses to start against a daemon older than 0.12.0, which would not apply the access rules.
+
+### Notes
+- Records written before this version have no privacy class. Local agents read them as before; a remote agent does not see them until they are classified.
+- Not supported: client ID metadata documents (the gateway would have to fetch an address chosen by the caller). Dynamic registration covers ChatGPT.
+- The gateway has been tested over real HTTP against a stand-in daemon. A live ChatGPT connection needs a public HTTPS address and has not been made yet.
+
 ## [0.11.0] - 2026-12-12
 
 Groundwork for 1.0: a second model on the same memory, so each can review the other.
