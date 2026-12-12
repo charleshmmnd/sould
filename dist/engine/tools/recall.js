@@ -197,6 +197,13 @@ export function createRecallToolDef(state, session) {
                 if (all.length === 0) {
                     return { content: [{ type: "text", text: `No memories found matching "${params.query}".` }], details: null };
                 }
+                // 1.0 authorship: say who wrote a memory and whether it was checked, so a reader
+                // can tell one model's assumption from a verified fact.
+                let prov = new Map();
+                try {
+                    prov = await store.getProvenance(all.map((r) => String(r.id)));
+                }
+                catch { /* display only */ }
                 const formatted = all.map((r, i) => {
                     const tag = r.table === "turn" ? `[${r.role ?? "turn"}]`
                         : r.table === "reflection" ? `[reflection/${r.category ?? "lesson"}]`
@@ -204,7 +211,9 @@ export function createRecallToolDef(state, session) {
                     const time = r.timestamp ? ` (${new Date(r.timestamp).toLocaleDateString()})` : "";
                     const score = ` score:${r.finalScore.toFixed(2)}`;
                     const via = aliasOf.has(String(r.id)) ? ` (via alias: ${aliasOf.get(String(r.id))})` : "";
-                    return `${i + 1}. ${tag}${time}${score}${via}\n   ${stripStructuralTags((r.text ?? "").slice(0, 300))}`;
+                    const p = prov.get(String(r.id));
+                    const by = p?.author ? ` by:${p.author}${p.author_model ? "/" + p.author_model : ""} ${p.verify_status ?? "assumed"}` : "";
+                    return `${i + 1}. ${tag}${time}${score}${by}${via}\n   ${stripStructuralTags((r.text ?? "").slice(0, 300))}`;
                 }).join("\n\n");
                 const neighborBlock = neighborList.length > 0
                     ? "\n\n=== GRAPH NEIGHBORS (" + neighborList.length + ") ===\n" +

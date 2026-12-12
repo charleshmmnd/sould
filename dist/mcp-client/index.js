@@ -29,6 +29,7 @@ import { IpcClient } from "./ipc-client.js";
 import { ensureDaemon, resolveTransport } from "./daemon-spawn.js";
 import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
 import { log } from "../engine/log.js";
+import { resolveAgentIdentity } from "../shared/agent-identity.js";
 const CLIENT_VERSION = "0.10.18";
 let ipc = null;
 /** In-flight connect promise — concurrent callers share it so we never
@@ -71,6 +72,8 @@ export function resolveSessionId(env = process.env, pid = process.pid) {
         || `mcp-client-${pid}`;
 }
 const SESSION_ID = resolveSessionId();
+/** Which host this relay serves (claude-code, codex, ...) and its model when known. Sent with every tool call. */
+const AGENT = resolveAgentIdentity();
 /** Decide what to do given a version-mismatch outcome from meta.requestSupersede.
  *  Pure function so the policy is testable without real socket setup. */
 export function decideOrphanAction(activeClients) {
@@ -280,7 +283,7 @@ async function handleToolCall(toolName, args) {
     }
     try {
         const client = await getOrConnectIpc();
-        const result = await client.call(ipcMethod, { sessionId: SESSION_ID, args }, TOOL_TIMEOUT_MS[toolName]);
+        const result = await client.call(ipcMethod, { sessionId: SESSION_ID, agent: AGENT.agent, model: AGENT.model, args }, TOOL_TIMEOUT_MS[toolName]);
         return result;
     }
     catch (e) {
@@ -303,7 +306,7 @@ async function handleToolCall(toolName, args) {
             ipc = null;
             try {
                 const client = await getOrConnectIpc();
-                const result = await client.call(ipcMethod, { sessionId: SESSION_ID, args }, TOOL_TIMEOUT_MS[toolName]);
+                const result = await client.call(ipcMethod, { sessionId: SESSION_ID, agent: AGENT.agent, model: AGENT.model, args }, TOOL_TIMEOUT_MS[toolName]);
                 return result;
             }
             catch (retryErr) {

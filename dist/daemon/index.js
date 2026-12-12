@@ -48,6 +48,7 @@ import { handleLinkHierarchy } from "../tools/link-hierarchy.js";
 import { handleSupersede } from "../tools/supersede.js";
 import { handleRecordRetrievalFeedback } from "../tools/record-retrieval-feedback.js";
 import { handleRecordFinding } from "../tools/record-finding.js";
+import { cleanIdentityToken } from "../shared/agent-identity.js";
 import { handleClusterScan } from "../tools/cluster-scan.js";
 import { handleWhatIsMissing } from "../tools/what-is-missing.js";
 import { handleCreateSkill } from "../tools/create-skill.js";
@@ -1053,6 +1054,13 @@ async function main() {
             const sessionId = env?.sessionId ?? "daemon-default";
             const args = (env?.args ?? {});
             const session = globalState.getOrCreateSession(sessionId, sessionId);
+            // 1.0 authorship: remember which host and model this session's relay serves.
+            const who = cleanIdentityToken(env?.agent);
+            if (who)
+                session.agent = who;
+            const whichModel = cleanIdentityToken(env?.model);
+            if (whichModel)
+                session.agentModel = whichModel;
             // Outer try/catch so handler exceptions surface as tool-result content
             // (which the model can interpret) instead of raw JSON-RPC transport
             // errors. Mirrors the wrapper added to mcp-server.ts handleToolCall.

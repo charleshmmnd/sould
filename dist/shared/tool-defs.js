@@ -152,6 +152,8 @@ export const MCP_TOOLS = [
                 text: { type: "string", description: "The finding itself — specific, standalone, useful when recalled in isolation" },
                 why: { type: "string", description: "Optional rationale — appended to text as 'Rationale: ...'" },
                 importance: { type: "number", description: "1-10. Defaults to type-appropriate: correction=9, decision=7, preference=7, fact=6" },
+                verified: { type: "boolean", description: "true only if you checked this yourself in this session (ran it, read the file, or the user said it). Leave out for anything passed on or inferred: it is stored as assumed." },
+                evidence: { type: "string", description: "What the claim rests on: the command and its result, the file, or the user's own words. Short." },
             },
             required: ["finding_type", "text"],
         },

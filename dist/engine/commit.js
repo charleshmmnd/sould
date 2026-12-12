@@ -241,6 +241,17 @@ async function commitMemory(deps, data) {
     //    same short target this path used (preserving short-query match quality).
     const memoryId = await store.createMemory(data.text, embedding, data.importance, data.category, data.sessionId, data.projectId, data.embeddingText);
     let edges = 0;
+    // 2b. 1.0 authorship: stamp who wrote it. First writer wins: a byte-identical re-save by
+    //     another model must not take over authorship, so two models repeating one claim
+    //     still show as one source.
+    if (memoryId && data.provenance) {
+        try {
+            await store.stampProvenance(memoryId, data.provenance);
+        }
+        catch (e) {
+            swallow.warn(`${logTag}:provenance`, e);
+        }
+    }
     // 3. Auto-seal: memory → concepts (about_concept) by semantic similarity.
     //    Previously this linking was only done inside the dormant memory-daemon;
     //    hot paths like causal.ts created memory nodes that never got

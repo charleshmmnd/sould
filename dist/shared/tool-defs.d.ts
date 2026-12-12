@@ -244,6 +244,14 @@ export declare const MCP_TOOLS: readonly [{
                 readonly type: "number";
                 readonly description: "1-10. Defaults to type-appropriate: correction=9, decision=7, preference=7, fact=6";
             };
+            readonly verified: {
+                readonly type: "boolean";
+                readonly description: "true only if you checked this yourself in this session (ran it, read the file, or the user said it). Leave out for anything passed on or inferred: it is stored as assumed.";
+            };
+            readonly evidence: {
+                readonly type: "string";
+                readonly description: "What the claim rests on: the command and its result, the file, or the user's own words. Short.";
+            };
         };
         readonly required: readonly ["finding_type", "text"];
     };

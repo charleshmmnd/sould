@@ -1891,6 +1891,46 @@ export class SurrealStore {
         const rows = await this.queryFirst(`CREATE memory CONTENT $record RETURN id`, { record });
         return String(rows[0]?.id ?? "");
     }
+    /**
+     * 1.0 authorship. Writes author / author_model / verify_status / evidence on a memory or
+     * concept row, but only where the row has no author yet: the first writer keeps authorship
+     * when a second model re-saves the same text. verify_status is "verified" when the writer
+     * says it checked the claim itself, "assumed" otherwise.
+     */
+    async stampProvenance(id, p) {
+        assertRecordId(id);
+        const author = (p.author ?? "").trim();
+        if (!author)
+            return;
+        const set = ["author = $author", "verify_status = $status"];
+        const bind = { author, status: p.verified === true ? "verified" : "assumed" };
+        if (p.authorModel) {
+            set.push("author_model = $model");
+            bind.model = p.authorModel;
+        }
+        if (p.evidence) {
+            set.push("evidence = $evidence");
+            bind.evidence = p.evidence.slice(0, 2000);
+        }
+        if (p.verified === true)
+            set.push("last_verified = time::now()");
+        await this.queryExec(`UPDATE ${id} SET ${set.join(", ")} WHERE author IS NONE`, bind);
+    }
+    /** 1.0 authorship: author fields for a handful of rows, for display in recall and for
+     *  reporting what a row carries after a save. Rows with no author are left out. */
+    async getProvenance(ids) {
+        const out = new Map();
+        for (const id of ids.filter((i) => /^(memory|concept):/.test(i))) {
+            try {
+                assertRecordId(id);
+                const rows = await this.queryFirst(`SELECT author, author_model, verify_status FROM ${id}`);
+                if (rows[0]?.author)
+                    out.set(id, rows[0]);
+            }
+            catch { /* display only */ }
+        }
+        return out;
+    }
     async createMonologue(sessionId, category, content, embedding) {
         // Exact-content dedup on write, mirroring createMemory above. The daemon
         // re-extracts a session's transcript on retries / re-runs, and a bare CREATE

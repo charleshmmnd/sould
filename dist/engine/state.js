@@ -5,6 +5,11 @@ const DEFAULT_TOOL_LIMIT = 10;
 export class SessionState {
     sessionId;
     sessionKey;
+    /** 1.0 authorship: the host this session's relay serves (claude-code, codex, ...) and its
+     *  model when known. Set by the daemon's tool wrapper from each call; empty when the relay
+     *  predates 1.0. Stamped onto records this session writes. */
+    agent = "";
+    agentModel = "";
     // Turn tracking
     lastUserTurnId = "";
     lastAssistantTurnId = "";

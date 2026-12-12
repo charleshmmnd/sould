@@ -449,6 +449,25 @@ export declare class SurrealStore {
         existed: boolean;
     }>;
     createMemory(text: string, embedding: number[] | null, importance: number, category?: string, sessionId?: string, projectId?: string, embeddingTarget?: string): Promise<string>;
+    /**
+     * 1.0 authorship. Writes author / author_model / verify_status / evidence on a memory or
+     * concept row, but only where the row has no author yet: the first writer keeps authorship
+     * when a second model re-saves the same text. verify_status is "verified" when the writer
+     * says it checked the claim itself, "assumed" otherwise.
+     */
+    stampProvenance(id: string, p: {
+        author?: string;
+        authorModel?: string;
+        verified?: boolean;
+        evidence?: string;
+    }): Promise<void>;
+    /** 1.0 authorship: author fields for a handful of rows, for display in recall and for
+     *  reporting what a row carries after a save. Rows with no author are left out. */
+    getProvenance(ids: string[]): Promise<Map<string, {
+        author?: string;
+        author_model?: string;
+        verify_status?: string;
+    }>>;
     createMonologue(sessionId: string, category: string, content: string, embedding: number[] | null): Promise<string>;
     /**
      * Active core-memory entries, priority DESC.

@@ -86,6 +86,17 @@ export interface CommitMemoryData {
     precomputedVec?: number[] | null;
     /** 0.7.26: project scope — see CommitConceptData.projectId. */
     projectId?: string;
+    /** 1.0 authorship. Who wrote the record (claude-code, codex, ...), the model when known,
+     *  whether the writer checked the claim itself (true) or is passing on something it did
+     *  not check (false), and what the check or source was. All optional: a caller that knows
+     *  nothing stamps nothing, and the row reads as 'author unknown'. */
+    provenance?: Provenance;
+}
+export interface Provenance {
+    author?: string;
+    authorModel?: string;
+    verified?: boolean;
+    evidence?: string;
 }
 export interface CommitArtifactData {
     kind: "artifact";
