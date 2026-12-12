@@ -4,6 +4,11 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-12
+
+### Fixed
+- **The 0.12.0 release did not publish.** One gateway test asserted Unix file mode bits, which Windows does not have, so the Windows build stopped the release. The check now runs only where mode bits exist. No change to behaviour; 0.12.1 is the first published version carrying the 0.12.0 features.
+
 ## [0.12.0] - 2026-12-12
 
 Shared memory for 1.0: several models on one memory, none able to overwrite another, the owner deciding who reads what.

@@ -95,7 +95,9 @@ describe("the whole sign-in, over HTTP", () => {
 
   it("keeps the approval code in a file only the owner can read", () => {
     expect(ownerCode().length).toBeGreaterThanOrEqual(20);
-    expect(statSync(join(dir, "owner-code")).mode & 0o077).toBe(0);
+    // Windows has no owner/group/other mode bits; there the file is protected by the
+    // profile folder's own permissions, so the mode is only checked where it exists.
+    if (process.platform !== "win32") expect(statSync(join(dir, "owner-code")).mode & 0o077).toBe(0);
   });
 
   it("publishes the discovery documents an app looks for", async () => {
