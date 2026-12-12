@@ -12,7 +12,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server as HttpServer } from "node:http";
 import { GatewayAuth, remoteAgentName, escapeHtml, MAX_BAD_CODES } from "../src/gateway/auth.js";
-import { buildApp, forwardToolCall, gatewayTools, versionAtLeast, type DaemonCall } from "../src/gateway/index.js";
+import { buildApp, forwardToolCall, gatewayTools, versionAtLeast, MIN_DAEMON_VERSION, type DaemonCall } from "../src/gateway/index.js";
 
 describe("small rules", () => {
   it("a remote app can never take a local agent's name", () => {
@@ -25,10 +25,11 @@ describe("small rules", () => {
     expect(tools.filter((t) => (t.annotations as { readOnlyHint: boolean }).readOnlyHint).map((t) => t.name)).toEqual(["recall"]);
   });
   it("compares daemon versions", () => {
-    expect(versionAtLeast("0.12.0", "0.12.0")).toBe(true);
-    expect(versionAtLeast("1.0.0", "0.12.0")).toBe(true);
-    expect(versionAtLeast("0.11.9", "0.12.0")).toBe(false);
-    expect(versionAtLeast("0.10.18", "0.12.0")).toBe(false);
+    expect(MIN_DAEMON_VERSION).toMatch(/^0\.12\.\d+$/);
+    expect(versionAtLeast(MIN_DAEMON_VERSION, MIN_DAEMON_VERSION)).toBe(true);
+    expect(versionAtLeast("1.0.0", MIN_DAEMON_VERSION)).toBe(true);
+    expect(versionAtLeast("0.11.9", MIN_DAEMON_VERSION)).toBe(false);
+    expect(versionAtLeast("0.10.18", MIN_DAEMON_VERSION)).toBe(false);
   });
   it("refuses a tool outside the five before the daemon is asked, and a call with no agent", async () => {
     const seen: string[] = [];

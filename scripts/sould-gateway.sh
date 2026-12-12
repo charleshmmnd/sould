@@ -13,5 +13,5 @@ set -eu
 CACHE="${SOULD_PLUGIN_CACHE:-$HOME/.claude/plugins/cache/sould-marketplace/sould}"
 VER="$(ls "$CACHE" 2>/dev/null | sort -V | tail -1)"
 [ -n "$VER" ] || { echo "sould: no installed plugin under $CACHE" >&2; exit 1; }
-[ -f "$CACHE/$VER/dist/gateway/index.js" ] || { echo "sould: installed version $VER has no gateway (needs 0.12.0 or newer)" >&2; exit 1; }
+[ -f "$CACHE/$VER/dist/gateway/index.js" ] || { echo "sould: installed version $VER has no gateway (update the Sould plugin)" >&2; exit 1; }
 exec node "$CACHE/$VER/dist/gateway/index.js" "$@"
