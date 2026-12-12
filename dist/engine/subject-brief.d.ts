@@ -17,6 +17,23 @@ export declare function _resetSubjectBriefCaches(): void;
  * noun in it.
  */
 export declare function toolInputSubjectText(toolName: string, toolInput: Record<string, unknown> | undefined): string;
+/**
+ * 1.0 quieter briefs. The parts of a shell command that say what the work is about are its
+ * programs, hosts, paths and addresses. The rest is prose or code that only looks like it:
+ *   - a commit message (-m "...") and its trailer lines are a note to a reader,
+ *   - inline code (python -c, node -e, bash -c, sh -c) is a file body in a command's clothing,
+ *   - a user agent (-A, --user-agent, a User-Agent header) names a browser or a bot,
+ *   - an identity file (ssh -i key.pem) is named after whatever the key was first made for.
+ * Each of these set off a brief on a live day that had nothing to do with the work.
+ */
+export declare function commandSubjectText(cmd: string): string;
+/**
+ * The description of a command is the assistant's own sentence about it: ordinary words. The
+ * only part that can name a subject is a name, and a sentence writes a name with a capital
+ * after its first word ("Patch the Acmestay merge"). Everything else is dropped, so "read the
+ * central commit function" no longer asks the graph about "central".
+ */
+export declare function namesInProse(prose: string): string;
 /** Words of `text` that could be a subject: letters only, 5 to 24 long, not chatter, not tooling. */
 export declare function extractSubjectCandidates(text: string): string[];
 export declare function subjectDfCeiling(total: number): number;

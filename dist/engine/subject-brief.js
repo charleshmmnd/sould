@@ -76,6 +76,14 @@ const TOOLING_WORDS = new Set([
     "start", "stop", "restart", "reload", "enable", "disable", "status", "check", "verify", "verified",
     "property", "properties", "listing", "listings", "house", "houses", "beach", "shore", "destination",
     "destinations", "email", "emails", "inbox", "mailbox", "message", "messages", "subject", "reply",
+    // 1.0 quieter briefs. Measured on one working day (2026-12-12): of 17 briefs, 13 were set
+    // off by a weekday in a commit message, a bot name in a user agent, or the name of a tool
+    // the session was simply using. None of the 13 had anything to do with the work.
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february",
+    "march", "april", "june", "july", "august", "september", "october", "november", "december",
+    "spring", "summer", "autumn", "winter", "today", "tomorrow", "yesterday", "tonight", "weekend",
+    "chatgpt", "googlebot", "bingbot", "gptbot", "searchbot", "openai", "anthropic", "fable", "opus",
+    "sonnet", "haiku", "playwright", "chromium", "linuxbrew", "homebrew", "console", "stackoverflow",
 ]);
 /**
  * Phrases that keep a note out of every brief, one per line in
@@ -124,7 +132,7 @@ export function toolInputSubjectText(toolName, toolInput) {
     else if (toolName === "Bash") {
         // A heredoc is a file body in a command's clothing: cut it at the marker.
         const cmd = typeof toolInput.command === "string" ? toolInput.command.replace(/<<-?\s*['"]?\w+['"]?[\s\S]*$/, "") : "";
-        text = [cmd, pick("description")].join(" ");
+        text = [commandSubjectText(cmd), namesInProse(pick("description"))].join(" ");
     }
     else if (toolName === "Grep" || toolName === "Glob") {
         text = pick("pattern", "path", "glob");
@@ -135,6 +143,49 @@ export function toolInputSubjectText(toolName, toolInput) {
             .map(([, v]) => v).join(" ");
     }
     return text.slice(0, INPUT_SCAN_CHARS);
+}
+const QUOTED = `(?:"(?:[^"\\\\]|\\\\.)*"|'[^']*')`;
+const COMMIT_MESSAGE = new RegExp(`(\\s)(?:-m|--message)\\s*${QUOTED}`, "g");
+const INLINE_CODE = new RegExp(`\\b(?:python[0-9.]*|node|bash|sh|perl|ruby|php)\\b(?:\\s+-[A-Za-z]+)*?\\s+-(?:c|e|r)\\s*${QUOTED}`, "g");
+const USER_AGENT_FLAG = new RegExp(`(\\s)(?:-A|--user-agent)\\s*${QUOTED}`, "g");
+const USER_AGENT_HEADER = /(\s)(?:-H|--header)\s*(?:"user-agent:[^"]*"|'user-agent:[^']*')/gi;
+const IDENTITY_FILE = /(\s)-i\s+\S*(?:\.pem|\.key|\/\.ssh\/\S*)(?=\s|$)/g;
+const TRAILER_LINE = /^.*co-authored-by:.*$/gim;
+/**
+ * 1.0 quieter briefs. The parts of a shell command that say what the work is about are its
+ * programs, hosts, paths and addresses. The rest is prose or code that only looks like it:
+ *   - a commit message (-m "...") and its trailer lines are a note to a reader,
+ *   - inline code (python -c, node -e, bash -c, sh -c) is a file body in a command's clothing,
+ *   - a user agent (-A, --user-agent, a User-Agent header) names a browser or a bot,
+ *   - an identity file (ssh -i key.pem) is named after whatever the key was first made for.
+ * Each of these set off a brief on a live day that had nothing to do with the work.
+ */
+export function commandSubjectText(cmd) {
+    return (cmd ?? "")
+        .replace(COMMIT_MESSAGE, "$1")
+        .replace(INLINE_CODE, " ")
+        .replace(USER_AGENT_FLAG, "$1")
+        .replace(USER_AGENT_HEADER, "$1")
+        .replace(IDENTITY_FILE, "$1")
+        .replace(TRAILER_LINE, " ");
+}
+/**
+ * The description of a command is the assistant's own sentence about it: ordinary words. The
+ * only part that can name a subject is a name, and a sentence writes a name with a capital
+ * after its first word ("Patch the Acmestay merge"). Everything else is dropped, so "read the
+ * central commit function" no longer asks the graph about "central".
+ */
+export function namesInProse(prose) {
+    const out = [];
+    for (const sentence of (prose ?? "").split(/(?<=[.!?:;])\s+|\n+/)) {
+        const words = sentence.trim().split(/\s+/);
+        for (let i = 1; i < words.length; i++) {
+            const w = words[i].replace(/^[("'[]+|[)"'\],.!?:;]+$/g, "");
+            if (/^[A-Z][A-Za-z]+$/.test(w))
+                out.push(w);
+        }
+    }
+    return out.join(" ");
 }
 /** Words of `text` that could be a subject: letters only, 5 to 24 long, not chatter, not tooling. */
 export function extractSubjectCandidates(text) {
