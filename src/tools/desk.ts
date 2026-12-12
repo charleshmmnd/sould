@@ -29,7 +29,18 @@ export async function handleDesk(
   // it. A desk item can quote anything, so the rest of the desk is not its to read.
   const restricted = !accessFor(session.agent).all;
   try {
-    if (restricted) {
+    // 1.0 access keys: only the desk items named on the key, and only to list, read and reply.
+    if (session.scope) {
+      const allowed = session.scope.desk;
+      if (action === "list") {
+        const items = [];
+        for (const id of allowed) { try { items.push(await deskRead(store, { id })); } catch (e) { if (!(e instanceof DeskError)) throw e; } }
+        return say(items.length ? [`${items.length} desk ${items.length === 1 ? "item" : "items"} on this access key:`, ...items.map(deskLine)].join("\n") : "This access key covers no desk items.");
+      }
+      if (action !== "read" && action !== "reply") return say("Desk: this access key can only list, read and reply on the desk items named on it.");
+      const id = typeof args.id === "string" ? args.id.trim() : "";
+      if (!allowed.includes(id)) return say(`Desk: this access key does not cover ${id || "that item"}.`);
+    } else if (restricted) {
       if (action === "list") args = { ...args, mine: false, restricted_to: session.agent };
       else if (action !== "post") {
         const item = await deskRead(store, args);

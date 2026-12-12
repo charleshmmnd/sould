@@ -4,6 +4,13 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Added
+- **Access keys: a revocable credential for one narrow job.** A local agent asks with `owner_approval` (kind `issue_key`) for a key that names the agent it writes under and the exact memories and desk items it may reach. The owner reads that list on the owner page and approves with his passphrase. `sh scripts/sould-gateway.sh --issue-key <approval id>` then spends the approval and makes the key: its value goes only into `~/.sould/gateway/keys/<name>.token`, readable by his account alone, and only its hash is kept. A call on a key gets two tools. `recall` does no search and hands over the named memories only. `desk` lists, reads and replies on the named items only. `--revoke-key <name>` stops it at once, with no restart, because the running gateway reads the key list from disk on every check. `--list-keys` shows what exists. Made for a private tunnel that attaches the credential locally, so the first test of an outside model can be held to one record.
+- **The owner page answers only his own computer.** A request for `/owner` that carries any proxy or tunnel header, a host name other than loopback, or a non-loopback address gets a plain 404.
+
+### Changed
+- A scope that arrives damaged reads nothing. It is never treated as no scope.
+
 ## [0.13.0] - 2026-12-12
 
 ### Added

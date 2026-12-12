@@ -19,6 +19,7 @@
  * Environment: SOULD_GATEWAY_PORT (default 19780), SOULD_GATEWAY_PUBLIC_URL (https address the
  * outside world uses, when exposed), SOULD_GATEWAY_DIR (default ~/.sould/gateway).
  */
+import { type KeyScope } from "../engine/access.js";
 import { GatewayAuth } from "./auth.js";
 /** The first daemon version that applies per-agent access rules. */
 export declare const MIN_DAEMON_VERSION: string;
@@ -26,7 +27,9 @@ export declare const MIN_DAEMON_VERSION: string;
 export declare const GATEWAY_VERSION: string;
 export declare function versionAtLeast(have: string, need: string): boolean;
 /** The tools a signed-in remote agent is offered, with the hints ChatGPT reads. */
-export declare function gatewayTools(): Array<Record<string, unknown>>;
+export declare function gatewayTools(scoped?: boolean): Array<Record<string, unknown>>;
+/** True only for a request made straight from this computer to its loopback address. */
+export declare function isLocalOnly(remote: string | undefined, headers: Record<string, string | string[] | undefined>): boolean;
 export type DaemonCall = (method: string, params: Record<string, unknown>) => Promise<{
     content: Array<{
         type: "text";
@@ -34,7 +37,7 @@ export type DaemonCall = (method: string, params: Record<string, unknown>) => Pr
     }>;
 }>;
 /** One tool call from a remote agent: checked here, then passed to the daemon under its name. */
-export declare function forwardToolCall(call: DaemonCall, agentRaw: unknown, sessionId: string, name: string, args: Record<string, unknown>): Promise<{
+export declare function forwardToolCall(call: DaemonCall, agentRaw: unknown, sessionId: string, name: string, args: Record<string, unknown>, scope?: KeyScope): Promise<{
     content: Array<{
         type: "text";
         text: string;

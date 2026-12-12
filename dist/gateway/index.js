@@ -34,7 +34,7 @@ import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/
 import { IpcClient } from "../mcp-client/ipc-client.js";
 import { ensureDaemon } from "../mcp-client/daemon-spawn.js";
 import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
-import { RESTRICTED_AGENT_TOOLS } from "../engine/access.js";
+import { RESTRICTED_AGENT_TOOLS, SCOPED_KEY_TOOLS } from "../engine/access.js";
 import { log } from "../engine/log.js";
 import { GatewayAuth, remoteAgentName } from "./auth.js";
 import { OwnerSessions, deskPage, lockPage, setupPage } from "./owner-page.js";
@@ -60,23 +60,40 @@ export function versionAtLeast(have, need) {
     return true;
 }
 /** The tools a signed-in remote agent is offered, with the hints ChatGPT reads. */
-export function gatewayTools() {
-    return MCP_TOOLS.filter((t) => RESTRICTED_AGENT_TOOLS.has(t.name)).map((t) => ({
+export function gatewayTools(scoped = false) {
+    return MCP_TOOLS.filter((t) => (scoped ? SCOPED_KEY_TOOLS : RESTRICTED_AGENT_TOOLS).has(t.name)).map((t) => ({
         ...t,
         annotations: t.name === "recall"
             ? { readOnlyHint: true }
             : { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     }));
 }
+const PROXY_HEADERS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded", "x-real-ip", "cf-connecting-ip", "cf-ray", "cdn-loop", "via", "true-client-ip"];
+/** True only for a request made straight from this computer to its loopback address. */
+export function isLocalOnly(remote, headers) {
+    const from = (remote ?? "").replace(/^::ffff:/, "");
+    if (from !== "127.0.0.1" && from !== "::1")
+        return false;
+    if (PROXY_HEADERS.some((h) => headers[h] !== undefined))
+        return false;
+    const host = String(headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
+    return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+}
 const text = (t) => ({ content: [{ type: "text", text: t }] });
 /** One tool call from a remote agent: checked here, then passed to the daemon under its name. */
-export async function forwardToolCall(call, agentRaw, sessionId, name, args) {
+export async function forwardToolCall(call, agentRaw, sessionId, name, args, scope) {
     const agent = remoteAgentName(agentRaw);
     if (!agent)
         return text("This sign-in carries no usable agent name. Ask the owner to approve the app again.");
     const method = MCP_TO_IPC_METHOD[name];
     if (!RESTRICTED_AGENT_TOOLS.has(name) || !method)
         return text(`The ${name} tool is not offered through the gateway.`);
+    if (scope) {
+        // A call on an access key: two tools, and the daemon holds every read to the key's scope.
+        if (!SCOPED_KEY_TOOLS.has(name))
+            return text(`This access key does not include the ${name} tool.`);
+        return call(method, { sessionId, agent, model: "", args, scope });
+    }
     return call(method, { sessionId, agent, model: "", args });
 }
 export function buildApp(opts) {
@@ -157,6 +174,15 @@ export function buildApp(opts) {
         }
         page(res, deskPage(session, data, message, good));
     };
+    // The owner page is for the owner's own computer only. If this gateway is ever put behind a
+    // tunnel or a proxy, a request that arrived through it is answered as if the page were not here.
+    app.use("/owner", (req, res, next) => {
+        if (isLocalOnly(req.socket?.remoteAddress, req.headers)) {
+            next();
+            return;
+        }
+        res.status(404).type("text").send("Not found");
+    });
     app.get("/owner", (_req, res) => {
         owner({ op: "state" }).then((st) => page(res, st.set ? lockPage() : setupPage(auth.ownerCodeFile))).catch(fail(res));
     });
@@ -221,11 +247,15 @@ export function buildApp(opts) {
         const agent = remoteAgentName(req.auth?.extra?.agent);
         try {
             const server = new Server({ name: "sould", version: GATEWAY_VERSION }, { capabilities: { tools: {} } });
-            server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gatewayTools() }));
+            // A key's presence decides the scope: a key with a damaged scope still counts as scoped.
+            const keyName = req.auth?.extra?.key;
+            const scope = keyName ? (req.auth?.extra?.scope ?? { memories: [], desk: [] }) : undefined;
+            const who = keyName ? `${agent}#key-${keyName}` : agent;
+            server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gatewayTools(Boolean(scope)) }));
             server.setRequestHandler(CallToolRequestSchema, async (r) => {
-                if (!sessions.has(agent))
-                    sessions.set(agent, `gateway-${agent}-${randomUUID()}`);
-                return forwardToolCall(call, agent, sessions.get(agent), r.params.name, (r.params.arguments ?? {}));
+                if (!sessions.has(who))
+                    sessions.set(who, `gateway-${who.replace("#", "-")}-${randomUUID()}`);
+                return forwardToolCall(call, agent, sessions.get(who), r.params.name, (r.params.arguments ?? {}), scope);
             });
             const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
             res.on("close", () => { void transport.close(); void server.close(); });
@@ -267,7 +297,18 @@ async function main() {
     const auth = new GatewayAuth(dir);
     if (process.argv.includes("--revoke-all")) {
         auth.revokeAll();
-        console.error("[gateway] every app and token has been forgotten.");
+        console.error("[gateway] every app, token and access key has been forgotten.");
+        return;
+    }
+    const flag = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? (process.argv[i + 1] ?? "") : null; };
+    if (process.argv.includes("--list-keys")) {
+        const keys = auth.listKeys();
+        console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}, approved as ${k.approval}`).join("\n") : "No access keys.");
+        return;
+    }
+    const revokeName = flag("--revoke-key");
+    if (revokeName !== null) {
+        console.error(auth.revokeKey(revokeName) ? `[gateway] the access key ${revokeName} is revoked. It stops working now.` : `[gateway] there is no access key named ${revokeName}.`);
         return;
     }
     const logger = { info: log.info, warn: log.warn, error: log.error };
@@ -279,6 +320,21 @@ async function main() {
     const hs = await ipc.handshake({ pid: process.pid, version: GATEWAY_VERSION, sessionId: `gateway-${process.pid}` });
     if (!versionAtLeast(hs.daemonVersion, MIN_DAEMON_VERSION)) {
         throw new Error(`The running Sould daemon is ${hs.daemonVersion}. The gateway needs ${MIN_DAEMON_VERSION} or newer, because older daemons do not check owner approvals. Restart Claude Code so the new daemon takes over, then start the gateway again.`);
+    }
+    const issueId = flag("--issue-key");
+    if (issueId !== null) {
+        // The approval is spent in the daemon, which hands back exactly what the owner approved.
+        const out = await ipc.call("owner.page", { sessionId: "gateway-keys", args: { op: "redeem", id: issueId, kind: "issue_key" } }, 60_000);
+        if (!out?.ok || !out.content) {
+            console.error(`[gateway] no key issued: ${out?.error ?? "the daemon gave no answer"}`);
+            process.exitCode = 1;
+            await ipc.close?.();
+            return;
+        }
+        const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk }, issueId);
+        console.error(`[gateway] access key ${out.content.name} issued for the agent ${out.content.agent}. Its value is in ${file} (not shown here).`);
+        await ipc.close?.();
+        return;
     }
     const call = (method, params) => ipc.call(method, params, 120_000);
     const app = buildApp({ auth, call, issuer, port, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });

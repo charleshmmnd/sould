@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { GlobalPluginState, SessionState } from "../engine/state.js";
 import { accessFor } from "../engine/access.js";
 import {
-  APPROVAL_KINDS, OwnerError, OwnerKey, approvalDecide, approvalLine, approvalList, approvalRead, approvalRequest, approvalUse,
+  APPROVAL_KINDS, OwnerError, OwnerKey, approvalDecide, approvalLine, approvalList, approvalRead, approvalRedeem, approvalRequest, approvalUse,
   type ApprovalKind, type ApprovalStatus, type OwnerStore,
 } from "../engine/owner.js";
 
@@ -57,7 +57,9 @@ export async function handleOwnerApproval(state: GlobalPluginState, session: Ses
   try {
     switch (action) {
       case "request": {
+        if (restricted && (args.kind === "issue_key" || args.kind === "connect_app")) return say("Owner approval: only an agent on the owner's machine can ask for a key or a connection.");
         const a = await approvalRequest(store, session.agent || "", args);
+        if (a.kind === "issue_key") return say(`Asked. Nothing is issued yet.\n${approvalLine(a)}\nCharles will read exactly this:\n${a.shown}\n${OWNER_PAGE_HINT}\nWhen he has approved it, the key is made with: sh scripts/sould-gateway.sh --issue-key ${a.id}`);
         const setup = ownerKey().isSet() ? "" : "\nNo owner passphrase is set yet. Charles sets it once on the owner page before he can answer.";
         return say(`Asked. Nothing is approved yet.\n${approvalLine(a)}\nCharles will read exactly this:\n${a.shown}\n${OWNER_PAGE_HINT}${setup}\nWhen he has approved it, pass approval_id "${a.id}" to the tool that does the action.`);
       }
@@ -107,6 +109,10 @@ export async function handleOwnerPage(state: GlobalPluginState, _session: Sessio
     if (op === "decide") {
       const a = await approvalDecide(store, k, { id: params.id, decision: params.decision, passphrase: params.passphrase });
       return { ok: true, approval: a };
+    }
+    if (op === "redeem") {
+      const out = await approvalRedeem(store, "gateway", params.id, String(params.kind ?? "") as ApprovalKind);
+      return { ok: true, approval: out.approval, content: out.content };
     }
     if (op === "grant_now") {
       // One step for the gateway's own "connect this app" page: the request and the owner's answer together.

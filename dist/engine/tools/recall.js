@@ -83,6 +83,27 @@ const recallSchema = Type.Object({
 });
 /** How many memories a restricted agent's search reads before the access check. */
 export const RESTRICTED_SEARCH_DEPTH = 80;
+/** What a scoped access key gets from recall: the memories named on the key, by id. */
+export async function scopedRecall(store, ids) {
+    const none = { content: [{ type: "text", text: "This access key reads no memories." }], details: null };
+    if (!store.isAvailable())
+        return { content: [{ type: "text", text: "Memory system unavailable." }], details: null };
+    const found = [];
+    for (const id of ids) {
+        if (!/^memory:[A-Za-z0-9_]+$/.test(id))
+            continue;
+        const rows = await store.queryFirst(`SELECT id, text, active FROM ${id}`);
+        const r = rows[0];
+        if (r && r.active !== false && typeof r.text === "string")
+            found.push({ id, text: stripStructuralTags(r.text) });
+    }
+    if (found.length === 0)
+        return none;
+    return {
+        content: [{ type: "text", text: `This access key reads ${found.length} ${found.length === 1 ? "memory" : "memories"}:\n` + found.map((f) => `[${f.id}] ${f.text}`).join("\n") }],
+        details: { count: found.length, ids: found.map((f) => f.id) },
+    };
+}
 export function createRecallToolDef(state, session) {
     return {
         name: "recall",
@@ -91,6 +112,10 @@ export function createRecallToolDef(state, session) {
         parameters: recallSchema,
         execute: async (_toolCallId, params) => {
             const { store, embeddings } = state;
+            // 1.0 access keys: no search at all. The key names the memories it may read, and it is
+            // handed those and nothing else, whatever it asks for.
+            if (session.scope)
+                return scopedRecall(store, session.scope.memories);
             if (!embeddings.isAvailable() || !store.isAvailable()) {
                 return { content: [{ type: "text", text: "Memory system unavailable." }], details: null };
             }

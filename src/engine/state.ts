@@ -18,6 +18,8 @@ export class SessionState {
    *  predates 1.0. Stamped onto records this session writes. */
   agent = "";
   agentModel = "";
+  /** 1.0 access keys: set when this call came in on a scoped key. Reads are limited to it. */
+  scope: { memories: string[]; desk: string[] } | undefined = undefined;
 
   // Turn tracking
   lastUserTurnId = "";

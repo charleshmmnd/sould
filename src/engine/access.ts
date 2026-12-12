@@ -85,3 +85,30 @@ export function mayRead(access: AgentAccess, privacy: string | undefined | null)
   if (!p) return access.unclassified;
   return access.classes.has(p);
 }
+
+/**
+ * 1.0 access keys: a key the owner issued for one narrow job reads only the memories and desk
+ * items named on it, whatever privacy class they carry, and nothing else at all.
+ */
+export interface KeyScope { memories: string[]; desk: string[] }
+export const KEY_SCOPE_MAX = 20;
+const MEMORY_ID = /^memory:[A-Za-z0-9_]+$/;
+const DESK_ID = /^desk_item:[A-Za-z0-9_]+$/;
+
+function idList(raw: unknown, re: RegExp): string[] {
+  const out = (Array.isArray(raw) ? raw : []).map((v) => (typeof v === "string" ? v.trim() : "")).filter((v) => re.test(v));
+  return [...new Set(out)].sort().slice(0, KEY_SCOPE_MAX);
+}
+
+/**
+ * Reads a scope off a call. Anything that is present but not a well-formed scope becomes the
+ * empty scope (reads nothing), never "no scope": a damaged limit must not turn into no limit.
+ */
+export function cleanScope(raw: unknown): KeyScope | undefined {
+  if (raw === undefined) return undefined;
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return { memories: idList(o.memories, MEMORY_ID), desk: idList(o.desk, DESK_ID) };
+}
+
+/** The tools a scoped key may call. */
+export const SCOPED_KEY_TOOLS: ReadonlySet<string> = new Set(["recall", "desk"]);

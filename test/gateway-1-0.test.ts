@@ -262,6 +262,34 @@ describe("the whole sign-in, over HTTP", () => {
     expect((await rpc(tok2.access_token, { jsonrpc: "2.0", id: 6, method: "tools/list" })).status).toBe(401);
   });
 
+  it("an access key over HTTP: two tools, its scope on every call, and dead the moment it is revoked", async () => {
+    const scope = { memories: ["memory:test1"], desk: ["desk_item:t1"] };
+    auth.issueKey("first-contact", "astra", scope, "owner_approval:a1");
+    const value = readFileSync(auth.keyFile("first-contact"), "utf8").trim();
+    const list = (await (await rpc(value, { jsonrpc: "2.0", id: 1, method: "tools/list" })).json()) as { result: { tools: Array<{ name: string }> } };
+    expect(list.result.tools.map((t) => t.name).sort()).toEqual(["desk", "recall"]);
+    await rpc(value, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "recall", arguments: { query: "everything about the family" } } });
+    expect(calls.at(-1)!.params).toMatchObject({ agent: "astra", scope });
+    const before = calls.length;
+    const refused = (await (await rpc(value, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "record_finding", arguments: { finding_type: "fact", text: "The key tried to write a memory." } } })).json()) as { result: { content: Array<{ text: string }> } };
+    expect(refused.result.content[0]!.text).toContain("does not include");
+    expect(calls.length).toBe(before);
+    // revoked the way the command line does it: another object over the same folder
+    expect(new GatewayAuth(dir).revokeKey("first-contact")).toBe(true);
+    expect((await rpc(value, { jsonrpc: "2.0", id: 4, method: "tools/list" })).status).toBe(401);
+    expect((await rpc(value, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "recall", arguments: { query: "x" } } })).status).toBe(401);
+    expect(calls.length).toBe(before);
+  });
+
+  it("the owner page is not served to a request that came through a proxy", async () => {
+    expect((await fetch(`${base}/owner`)).status).toBe(200);
+    expect((await fetch(`${base}/owner`, { headers: { "x-forwarded-for": "203.0.113.9" } })).status).toBe(404);
+    expect((await form("/owner/open", { passphrase: PASS })).status).toBe(200);
+    const viaProxy = await fetch(`${base}/owner/open`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": "203.0.113.9" }, body: new URLSearchParams({ passphrase: PASS }) });
+    expect(viaProxy.status).toBe(404);
+    expect(await viaProxy.text()).not.toContain("Waiting for your decision");
+  });
+
   it("locks approval after repeated wrong passphrases, even for the right one", async () => {
     const { client_id } = await register();
     const { request } = await askApproval(client_id, pkce().challenge);

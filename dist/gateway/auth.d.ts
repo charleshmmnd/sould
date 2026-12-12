@@ -16,6 +16,14 @@
  * The agent name is what the rest of Sould uses to decide what this app may read, so it can
  * never be one of the names that mean "runs on the owner's machine".
  */
+import { type KeyScope } from "../engine/access.js";
+export interface KeyRow {
+    name: string;
+    agent: string;
+    scope: KeyScope;
+    createdAt: number;
+    approval: string;
+}
 export declare const ACCESS_TTL_S = 3600;
 export declare const REFRESH_TTL_S: number;
 export declare const CODE_TTL_MS: number;
@@ -105,6 +113,14 @@ export declare class GatewayAuth {
         refresh_token: string;
         scope: string;
     };
+    private readKeys;
+    keyFile(name: string): string;
+    /** Make a key. The value goes only into a file the owner's account can read; its hash is kept. */
+    issueKey(name: string, agentRaw: string, scopeRaw: unknown, approval: string): string;
+    /** The off switch for one key. True if there was one. */
+    revokeKey(name: string): boolean;
+    listKeys(): KeyRow[];
+    private keyFor;
     verify(access: string): {
         token: string;
         clientId: string;
@@ -112,6 +128,8 @@ export declare class GatewayAuth {
         expiresAt: number;
         extra: {
             agent: string;
+            scope?: KeyScope;
+            key?: string;
         };
     };
     revoke(tokenValue: string): void;

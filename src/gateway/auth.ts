@@ -18,9 +18,11 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LOCAL_AGENTS } from "../engine/access.js";
+import { LOCAL_AGENTS, cleanScope, type KeyScope } from "../engine/access.js";
+
+export interface KeyRow { name: string; agent: string; scope: KeyScope; createdAt: number; approval: string }
 import { cleanIdentityToken } from "../shared/agent-identity.js";
 
 export const ACCESS_TTL_S = 3600;
@@ -192,7 +194,49 @@ export class GatewayAuth {
     return this.issue(clientId, row.agent, row.resource);
   }
 
-  verify(access: string): { token: string; clientId: string; scopes: string[]; expiresAt: number; extra: { agent: string } } {
+  // ---- access keys: a fixed credential for one narrow job, issued on the owner's approval
+  private readKeys(): Record<string, KeyRow> {
+    // Read from disk on every check, so a key revoked by another process stops working at once.
+    const raw = this.readJson<Record<string, KeyRow>>("keys.json", {});
+    return raw && typeof raw === "object" ? raw : {};
+  }
+  keyFile(name: string): string { return join(this.dir, "keys", `${name}.token`); }
+
+  /** Make a key. The value goes only into a file the owner's account can read; its hash is kept. */
+  issueKey(name: string, agentRaw: string, scopeRaw: unknown, approval: string): string {
+    const agent = remoteAgentName(agentRaw);
+    if (!/^[a-z0-9][a-z0-9-]{2,39}$/.test(name) || !agent) throw new Error("That key name or agent name cannot be used.");
+    const keys = this.readKeys();
+    if (Object.values(keys).some((k) => k.name === name)) throw new Error(`A key named ${name} already exists. Revoke it first.`);
+    const value = `sould_key_${token(32)}`;
+    keys[sha(value)] = { name, agent, scope: cleanScope(scopeRaw ?? {})!, createdAt: Math.floor(this.now() / 1000), approval };
+    mkdirSync(join(this.dir, "keys"), { recursive: true, mode: 0o700 });
+    this.writePrivate(join("keys", `${name}.token`), value + "\n");
+    this.writePrivate("keys.json", JSON.stringify(keys));
+    return this.keyFile(name);
+  }
+  /** The off switch for one key. True if there was one. */
+  revokeKey(name: string): boolean {
+    const keys = this.readKeys();
+    const hit = Object.entries(keys).filter(([, k]) => k.name === name);
+    for (const [h] of hit) delete keys[h];
+    if (hit.length) this.writePrivate("keys.json", JSON.stringify(keys));
+    try { rmSync(this.keyFile(name), { force: true }); } catch { /* already gone */ }
+    return hit.length > 0;
+  }
+  listKeys(): KeyRow[] { return Object.values(this.readKeys()); }
+  private keyFor(value: string): KeyRow | undefined {
+    if (!value.startsWith("sould_key_")) return undefined;
+    const row = this.readKeys()[sha(value)];
+    return row && typeof row.name === "string" && remoteAgentName(row.agent) ? row : undefined;
+  }
+
+  verify(access: string): { token: string; clientId: string; scopes: string[]; expiresAt: number; extra: { agent: string; scope?: KeyScope; key?: string } } {
+    const key = this.keyFor(access);
+    if (key) {
+      // A key always carries a scope. A stored row without a usable one reads nothing.
+      return { token: access, clientId: `key:${key.name}`, scopes: ["memory"], expiresAt: Math.floor(this.now() / 1000) + 300, extra: { agent: key.agent, scope: cleanScope(key.scope ?? {})!, key: key.name } };
+    }
     const row = this.tokens.get(sha(access));
     if (!row || row.kind !== "access" || row.expiresAt < this.now() / 1000 || !this.clients.has(row.clientId)) throw new Error("invalid access token");
     return { token: access, clientId: row.clientId, scopes: ["memory"], expiresAt: row.expiresAt, extra: { agent: row.agent } };
@@ -207,6 +251,8 @@ export class GatewayAuth {
     this.tokens.clear(); this.clients.clear(); this.codes.clear(); this.pending.clear();
     this.writePrivate("tokens.json", "{}");
     this.writePrivate("clients.json", "{}");
+    for (const k of this.listKeys()) this.revokeKey(k.name);
+    this.writePrivate("keys.json", "{}");
   }
 
   approvalPage(id: string, message = ""): string {

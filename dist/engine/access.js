@@ -69,3 +69,22 @@ export function mayRead(access, privacy) {
         return access.unclassified;
     return access.classes.has(p);
 }
+export const KEY_SCOPE_MAX = 20;
+const MEMORY_ID = /^memory:[A-Za-z0-9_]+$/;
+const DESK_ID = /^desk_item:[A-Za-z0-9_]+$/;
+function idList(raw, re) {
+    const out = (Array.isArray(raw) ? raw : []).map((v) => (typeof v === "string" ? v.trim() : "")).filter((v) => re.test(v));
+    return [...new Set(out)].sort().slice(0, KEY_SCOPE_MAX);
+}
+/**
+ * Reads a scope off a call. Anything that is present but not a well-formed scope becomes the
+ * empty scope (reads nothing), never "no scope": a damaged limit must not turn into no limit.
+ */
+export function cleanScope(raw) {
+    if (raw === undefined)
+        return undefined;
+    const o = (raw && typeof raw === "object" ? raw : {});
+    return { memories: idList(o.memories, MEMORY_ID), desk: idList(o.desk, DESK_ID) };
+}
+/** The tools a scoped key may call. */
+export const SCOPED_KEY_TOOLS = new Set(["recall", "desk"]);

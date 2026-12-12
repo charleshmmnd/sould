@@ -622,8 +622,30 @@ export declare const MCP_TOOLS: readonly [{
             };
             readonly kind: {
                 readonly type: "string";
-                readonly enum: readonly ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision"];
-                readonly description: "For request: what he is asked to approve";
+                readonly enum: readonly ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "issue_key"];
+                readonly description: "For request: what he is asked to approve. issue_key = a revocable access key for an outside agent that reads only the memories and desk items named on it";
+            };
+            readonly name: {
+                readonly type: "string";
+                readonly description: "For issue_key: a short name for the key";
+            };
+            readonly agent: {
+                readonly type: "string";
+                readonly description: "For issue_key: the agent name the key writes under, for example astra";
+            };
+            readonly memories: {
+                readonly type: "array";
+                readonly items: {
+                    readonly type: "string";
+                };
+                readonly description: "For issue_key: the memory ids the key may read";
+            };
+            readonly desk: {
+                readonly type: "array";
+                readonly items: {
+                    readonly type: "string";
+                };
+                readonly description: "For issue_key: the desk item ids the key may list, read and reply on";
             };
             readonly text: {
                 readonly type: "string";

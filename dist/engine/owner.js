@@ -20,9 +20,10 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { LOCAL_AGENTS, KEY_SCOPE_MAX, cleanScope } from "./access.js";
 export class OwnerError extends Error {
 }
-export const APPROVAL_KINDS = ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "connect_app"];
+export const APPROVAL_KINDS = ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "connect_app", "issue_key"];
 /** A request nobody answered, and a grant nobody used, both lapse after this long. */
 export const APPROVAL_TTL_MS = 48 * 3600_000;
 export const PASSPHRASE_MIN = 10;
@@ -69,6 +70,20 @@ export function actionContent(kind, args) {
                 throw new OwnerError(`connect_app needs "app" and "agent"`);
             return { app, agent };
         }
+        case "issue_key": {
+            const name = clean(args.name, 40).toLowerCase(), agent = clean(args.agent, 64).toLowerCase();
+            if (!/^[a-z0-9][a-z0-9-]{2,39}$/.test(name))
+                throw new OwnerError(`issue_key needs "name": 3 to 40 letters, digits or hyphens`);
+            if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(agent) || agent === "unknown" || LOCAL_AGENTS.has(agent))
+                throw new OwnerError(`issue_key needs "agent": the name the key writes under, and not a local agent's name`);
+            const scope = cleanScope({ memories: args.memories, desk: args.desk });
+            const asked = (Array.isArray(args.memories) ? args.memories.length : 0) + (Array.isArray(args.desk) ? args.desk.length : 0);
+            if (scope.memories.length + scope.desk.length === 0)
+                throw new OwnerError(`issue_key needs "memories" and/or "desk": the ids the key may read`);
+            if (scope.memories.length + scope.desk.length !== asked)
+                throw new OwnerError(`issue_key: every id must look like memory:abc or desk_item:abc, with no repeats, at most ${KEY_SCOPE_MAX} of each`);
+            return { name, agent, memories: scope.memories, desk: scope.desk };
+        }
         default:
             throw new OwnerError(`Unknown approval kind. Use one of ${APPROVAL_KINDS.join(", ")}.`);
     }
@@ -84,6 +99,7 @@ export function describe(kind, c) {
         case "replace_belief": return `Replace an old belief, even where another agent wrote it.\nOld: ${c.old_text}\nNew: ${c.new_text}`;
         case "privacy_apply": return `Write the suggested privacy class onto every unclassified memory in: ${c.classes.join(", ")}. This decides what agents outside this machine may read.`;
         case "desk_decision": return `Close desk item ${c.id} as decided by you:\n${c.resolution}`;
+        case "issue_key": return `Issue an access key named "${c.name}" for the agent "${c.agent}".\nIt can read only these memories: ${c.memories.join(", ") || "none"}\nIt can list, read and reply on only these desk items: ${c.desk.join(", ") || "none"}\nIt cannot search, save, replace or see anything else. It works until you revoke it.`;
         case "connect_app": return `Let the app "${c.app}" read and write the shared memory as the agent "${c.agent}".`;
     }
 }
@@ -174,7 +190,7 @@ export async function approvalRequest(store, agent, args, now = Date.now()) {
     if (open.length > PENDING_MAX)
         throw new OwnerError(`${PENDING_MAX} requests are already waiting for Charles. Ask him to answer those first.`);
     const record = {
-        kind, digest: digestOf(kind, content), shown: describe(kind, content),
+        kind, digest: digestOf(kind, content), content, shown: describe(kind, content),
         note: clean(args.note, 600) || undefined, requested_by: agent, status: "pending", expires_at: now + APPROVAL_TTL_MS,
     };
     const rows = await store.queryFirst(`CREATE owner_approval CONTENT $record`, { record });
@@ -254,6 +270,18 @@ export async function approvalUse(store, agent, idRaw, kind, args, now = Date.no
     }
     const rows = await store.queryFirst(`UPDATE ${id} SET status = 'used', used_by = $agent, used_at = time::now() WHERE status = 'granted' RETURN AFTER`, { agent });
     return { ...(rows[0] ?? item), id, status: "used", used_by: agent };
+}
+/**
+ * Spend a granted approval for exactly the content kept on it, and hand that content back.
+ * For actions done outside the tools (the gateway issuing an access key): the caller cannot
+ * bring its own version of what was approved.
+ */
+export async function approvalRedeem(store, agent, idRaw, kind, now = Date.now()) {
+    const item = await load(store, needId(idRaw));
+    if (!item.content || typeof item.content !== "object")
+        throw new OwnerError(`${item.id} carries no content to redeem`);
+    const approval = await approvalUse(store, agent, item.id, kind, item.content, now);
+    return { approval, content: actionContent(kind, item.content) };
 }
 export function approvalLine(a) {
     return `${a.id}  [${a.kind}, ${a.status}]  asked by ${a.requested_by}`;

@@ -130,6 +130,11 @@ export interface ToolOrHookRequest extends IpcEnvelope {
     agent?: string;
     /** 1.0: the calling model when the host exposes it. */
     model?: string;
+    /** 1.0 access keys: the gateway sends the key's scope with every call made on it. */
+    scope?: {
+        memories?: string[];
+        desk?: string[];
+    };
 }
 /** JSON-RPC framing notes (informational — actual framing handled by transport):
  *

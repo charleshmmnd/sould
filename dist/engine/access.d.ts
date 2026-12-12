@@ -40,3 +40,19 @@ export declare function loadPolicy(now?: number): AccessPolicyFile;
 export declare function accessFor(agent: string, policy?: AccessPolicyFile): AgentAccess;
 /** May an agent with this access read a record of this privacy class ("" = not classified)? */
 export declare function mayRead(access: AgentAccess, privacy: string | undefined | null): boolean;
+/**
+ * 1.0 access keys: a key the owner issued for one narrow job reads only the memories and desk
+ * items named on it, whatever privacy class they carry, and nothing else at all.
+ */
+export interface KeyScope {
+    memories: string[];
+    desk: string[];
+}
+export declare const KEY_SCOPE_MAX = 20;
+/**
+ * Reads a scope off a call. Anything that is present but not a well-formed scope becomes the
+ * empty scope (reads nothing), never "no scope": a damaged limit must not turn into no limit.
+ */
+export declare function cleanScope(raw: unknown): KeyScope | undefined;
+/** The tools a scoped key may call. */
+export declare const SCOPED_KEY_TOOLS: ReadonlySet<string>;

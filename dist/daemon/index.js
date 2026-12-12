@@ -50,7 +50,7 @@ import { handleRecordRetrievalFeedback } from "../tools/record-retrieval-feedbac
 import { handleRecordFinding } from "../tools/record-finding.js";
 import { handleDesk } from "../tools/desk.js";
 import { handleImportMemories } from "../tools/import-memories.js";
-import { accessFor, RESTRICTED_AGENT_TOOLS } from "../engine/access.js";
+import { accessFor, RESTRICTED_AGENT_TOOLS, cleanScope, SCOPED_KEY_TOOLS } from "../engine/access.js";
 import { handleResources } from "../tools/resources.js";
 import { handlePrivacy } from "../tools/privacy.js";
 import { handleOwnerApproval, handleOwnerPage } from "../tools/owner.js";
@@ -1070,6 +1070,12 @@ async function main() {
             // 1.0 access: an agent without full access gets the shared-memory tools only. The rest
             // (health counts, pending work, skills, directives, graph scans) read across the whole
             // graph with no privacy class to check against.
+            // 1.0 access keys: a call that carries a scope is held to it, and gets two tools only.
+            // Set on every call, so a session never keeps a scope (or the lack of one) from before.
+            session.scope = cleanScope(env?.scope);
+            if (session.scope && !SCOPED_KEY_TOOLS.has(handlerName)) {
+                return { content: [{ type: "text", text: `This access key does not include the ${handlerName} tool. It can use: ${[...SCOPED_KEY_TOOLS].join(", ")}.` }] };
+            }
             if (!accessFor(session.agent).all && !RESTRICTED_AGENT_TOOLS.has(handlerName)) {
                 return { content: [{ type: "text", text: `The owner's access policy does not give ${session.agent} the ${handlerName} tool. Available: ${[...RESTRICTED_AGENT_TOOLS].join(", ")}.` }] };
             }

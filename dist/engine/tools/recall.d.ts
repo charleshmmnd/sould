@@ -35,6 +35,26 @@ export declare function fuseRecallArms(vector: VectorSearchResult[], lexical: Ve
 }>;
 /** How many memories a restricted agent's search reads before the access check. */
 export declare const RESTRICTED_SEARCH_DEPTH = 80;
+/** What a scoped access key gets from recall: the memories named on the key, by id. */
+export declare function scopedRecall(store: {
+    isAvailable(): boolean;
+    queryFirst<T>(sql: string, bind?: Record<string, unknown>): Promise<T[]>;
+}, ids: string[]): Promise<{
+    content: {
+        type: "text";
+        text: string;
+    }[];
+    details: null;
+} | {
+    content: {
+        type: "text";
+        text: string;
+    }[];
+    details: {
+        count: number;
+        ids: string[];
+    };
+}>;
 export declare function createRecallToolDef(state: GlobalPluginState, session: SessionState): {
     name: string;
     label: string;
@@ -62,7 +82,6 @@ export declare function createRecallToolDef(state: GlobalPluginState, session: S
         details: {
             count: number;
             ids: string[];
-            neighbor_count?: undefined;
         };
     } | {
         content: {

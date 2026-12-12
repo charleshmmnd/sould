@@ -24,7 +24,7 @@ export interface OwnerStore {
 }
 export declare class OwnerError extends Error {
 }
-export declare const APPROVAL_KINDS: readonly ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "connect_app"];
+export declare const APPROVAL_KINDS: readonly ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "connect_app", "issue_key"];
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 export type ApprovalStatus = "pending" | "granted" | "denied" | "used";
 /** A request nobody answered, and a grant nobody used, both lapse after this long. */
@@ -38,6 +38,8 @@ export interface Approval {
     digest: string;
     /** The exact content the owner is shown, made here from the action and never from the agent's description. */
     shown: string;
+    /** The action's content in its fixed form, kept so a granted approval can be redeemed as it stands. */
+    content?: Record<string, unknown>;
     /** The asking agent's own note on why. Shown to the owner, labelled as the agent's words. */
     note?: string;
     requested_by: string;
@@ -90,4 +92,13 @@ export declare function approvalDecide(store: OwnerStore, key: OwnerKey, args: {
  * is about to do. The approval is spent only if it was granted for exactly that, and only once.
  */
 export declare function approvalUse(store: OwnerStore, agent: string, idRaw: unknown, kind: ApprovalKind, args: Record<string, unknown>, now?: number): Promise<Approval>;
+/**
+ * Spend a granted approval for exactly the content kept on it, and hand that content back.
+ * For actions done outside the tools (the gateway issuing an access key): the caller cannot
+ * bring its own version of what was approved.
+ */
+export declare function approvalRedeem(store: OwnerStore, agent: string, idRaw: unknown, kind: ApprovalKind, now?: number): Promise<{
+    approval: Approval;
+    content: Record<string, unknown>;
+}>;
 export declare function approvalLine(a: Approval): string;

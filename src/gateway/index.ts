@@ -35,7 +35,7 @@ import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/
 import { IpcClient } from "../mcp-client/ipc-client.js";
 import { ensureDaemon } from "../mcp-client/daemon-spawn.js";
 import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
-import { RESTRICTED_AGENT_TOOLS } from "../engine/access.js";
+import { RESTRICTED_AGENT_TOOLS, SCOPED_KEY_TOOLS, type KeyScope } from "../engine/access.js";
 import { log } from "../engine/log.js";
 import { GatewayAuth, remoteAgentName, type AuthParams, type ClientInfo } from "./auth.js";
 import { OwnerSessions, deskPage, lockPage, setupPage, type OwnerCall } from "./owner-page.js";
@@ -59,8 +59,8 @@ export function versionAtLeast(have: string, need: string): boolean {
 }
 
 /** The tools a signed-in remote agent is offered, with the hints ChatGPT reads. */
-export function gatewayTools(): Array<Record<string, unknown>> {
-  return MCP_TOOLS.filter((t) => RESTRICTED_AGENT_TOOLS.has(t.name)).map((t) => ({
+export function gatewayTools(scoped = false): Array<Record<string, unknown>> {
+  return MCP_TOOLS.filter((t) => (scoped ? SCOPED_KEY_TOOLS : RESTRICTED_AGENT_TOOLS).has(t.name)).map((t) => ({
     ...t,
     annotations: t.name === "recall"
       ? { readOnlyHint: true }
@@ -68,16 +68,31 @@ export function gatewayTools(): Array<Record<string, unknown>> {
   }));
 }
 
+const PROXY_HEADERS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded", "x-real-ip", "cf-connecting-ip", "cf-ray", "cdn-loop", "via", "true-client-ip"];
+/** True only for a request made straight from this computer to its loopback address. */
+export function isLocalOnly(remote: string | undefined, headers: Record<string, string | string[] | undefined>): boolean {
+  const from = (remote ?? "").replace(/^::ffff:/, "");
+  if (from !== "127.0.0.1" && from !== "::1") return false;
+  if (PROXY_HEADERS.some((h) => headers[h] !== undefined)) return false;
+  const host = String(headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
+  return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+}
+
 export type DaemonCall = (method: string, params: Record<string, unknown>) => Promise<{ content: Array<{ type: "text"; text: string }> }>;
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
 /** One tool call from a remote agent: checked here, then passed to the daemon under its name. */
-export async function forwardToolCall(call: DaemonCall, agentRaw: unknown, sessionId: string, name: string, args: Record<string, unknown>) {
+export async function forwardToolCall(call: DaemonCall, agentRaw: unknown, sessionId: string, name: string, args: Record<string, unknown>, scope?: KeyScope) {
   const agent = remoteAgentName(agentRaw);
   if (!agent) return text("This sign-in carries no usable agent name. Ask the owner to approve the app again.");
   const method = MCP_TO_IPC_METHOD[name];
   if (!RESTRICTED_AGENT_TOOLS.has(name) || !method) return text(`The ${name} tool is not offered through the gateway.`);
+  if (scope) {
+    // A call on an access key: two tools, and the daemon holds every read to the key's scope.
+    if (!SCOPED_KEY_TOOLS.has(name)) return text(`This access key does not include the ${name} tool.`);
+    return call(method, { sessionId, agent, model: "", args, scope });
+  }
   return call(method, { sessionId, agent, model: "", args });
 }
 
@@ -149,6 +164,12 @@ export function buildApp(opts: GatewayOpts) {
     if (!data.ok) { ownerSessions.end(session); page(res, lockPage(String(data.error ?? "Type your passphrase again.")), 401); return; }
     page(res, deskPage(session, data, message, good));
   };
+  // The owner page is for the owner's own computer only. If this gateway is ever put behind a
+  // tunnel or a proxy, a request that arrived through it is answered as if the page were not here.
+  app.use("/owner", (req: { socket?: { remoteAddress?: string }; headers: Record<string, string | string[] | undefined> }, res: { status(n: number): { type(t: string): { send(b: string): void } } }, next: () => void) => {
+    if (isLocalOnly(req.socket?.remoteAddress, req.headers)) { next(); return; }
+    res.status(404).type("text").send("Not found");
+  });
   app.get("/owner", (_req: unknown, res: Html) => {
     owner({ op: "state" }).then((st) => page(res, st.set ? lockPage() : setupPage(auth.ownerCodeFile))).catch(fail(res));
   });
@@ -193,14 +214,18 @@ export function buildApp(opts: GatewayOpts) {
   });
   const sessions = new Map<string, string>(); // agent name -> daemon session id for this run
 
-  app.post("/mcp", bearer, async (req: { body: unknown; auth?: { extra?: { agent?: string } } }, res: { on(ev: string, fn: () => void): void; headersSent: boolean; status(n: number): { json(b: unknown): void } }) => {
+  app.post("/mcp", bearer, async (req: { body: unknown; auth?: { extra?: { agent?: string; scope?: KeyScope; key?: string } } }, res: { on(ev: string, fn: () => void): void; headersSent: boolean; status(n: number): { json(b: unknown): void } }) => {
     const agent = remoteAgentName(req.auth?.extra?.agent);
     try {
       const server = new Server({ name: "sould", version: GATEWAY_VERSION }, { capabilities: { tools: {} } });
-      server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gatewayTools() as never }));
+      // A key's presence decides the scope: a key with a damaged scope still counts as scoped.
+      const keyName = req.auth?.extra?.key;
+      const scope = keyName ? (req.auth?.extra?.scope ?? { memories: [], desk: [] }) : undefined;
+      const who = keyName ? `${agent}#key-${keyName}` : agent;
+      server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gatewayTools(Boolean(scope)) as never }));
       server.setRequestHandler(CallToolRequestSchema, async (r) => {
-        if (!sessions.has(agent)) sessions.set(agent, `gateway-${agent}-${randomUUID()}`);
-        return forwardToolCall(call, agent, sessions.get(agent)!, r.params.name, (r.params.arguments ?? {}) as Record<string, unknown>);
+        if (!sessions.has(who)) sessions.set(who, `gateway-${who.replace("#", "-")}-${randomUUID()}`);
+        return forwardToolCall(call, agent, sessions.get(who)!, r.params.name, (r.params.arguments ?? {}) as Record<string, unknown>, scope);
       });
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on("close", () => { void transport.close(); void server.close(); });
@@ -236,7 +261,18 @@ async function main(): Promise<void> {
   if (publicUrl && !publicUrl.startsWith("https://")) throw new Error("SOULD_GATEWAY_PUBLIC_URL must be an https address.");
   const issuer = new URL(publicUrl || `http://127.0.0.1:${port}`);
   const auth = new GatewayAuth(dir);
-  if (process.argv.includes("--revoke-all")) { auth.revokeAll(); console.error("[gateway] every app and token has been forgotten."); return; }
+  if (process.argv.includes("--revoke-all")) { auth.revokeAll(); console.error("[gateway] every app, token and access key has been forgotten."); return; }
+  const flag = (name: string) => { const i = process.argv.indexOf(name); return i >= 0 ? (process.argv[i + 1] ?? "") : null; };
+  if (process.argv.includes("--list-keys")) {
+    const keys = auth.listKeys();
+    console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}, approved as ${k.approval}`).join("\n") : "No access keys.");
+    return;
+  }
+  const revokeName = flag("--revoke-key");
+  if (revokeName !== null) {
+    console.error(auth.revokeKey(revokeName) ? `[gateway] the access key ${revokeName} is revoked. It stops working now.` : `[gateway] there is no access key named ${revokeName}.`);
+    return;
+  }
 
   const logger = { info: log.info, warn: log.warn, error: log.error };
   const ep = await ensureDaemon({ log: logger });
@@ -247,6 +283,16 @@ async function main(): Promise<void> {
   const hs = await ipc.handshake({ pid: process.pid, version: GATEWAY_VERSION, sessionId: `gateway-${process.pid}` });
   if (!versionAtLeast(hs.daemonVersion, MIN_DAEMON_VERSION)) {
     throw new Error(`The running Sould daemon is ${hs.daemonVersion}. The gateway needs ${MIN_DAEMON_VERSION} or newer, because older daemons do not check owner approvals. Restart Claude Code so the new daemon takes over, then start the gateway again.`);
+  }
+  const issueId = flag("--issue-key");
+  if (issueId !== null) {
+    // The approval is spent in the daemon, which hands back exactly what the owner approved.
+    const out = await ipc.call("owner.page", { sessionId: "gateway-keys", args: { op: "redeem", id: issueId, kind: "issue_key" } }, 60_000) as { ok?: boolean; error?: string; content?: { name: string; agent: string; memories: string[]; desk: string[] } };
+    if (!out?.ok || !out.content) { console.error(`[gateway] no key issued: ${out?.error ?? "the daemon gave no answer"}`); process.exitCode = 1; await ipc.close?.(); return; }
+    const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk }, issueId);
+    console.error(`[gateway] access key ${out.content.name} issued for the agent ${out.content.agent}. Its value is in ${file} (not shown here).`);
+    await ipc.close?.();
+    return;
   }
   const call: DaemonCall = (method, params) => ipc.call(method, params, 120_000);
 

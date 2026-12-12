@@ -11,6 +11,11 @@ export declare class SessionState {
      *  predates 1.0. Stamped onto records this session writes. */
     agent: string;
     agentModel: string;
+    /** 1.0 access keys: set when this call came in on a scoped key. Reads are limited to it. */
+    scope: {
+        memories: string[];
+        desk: string[];
+    } | undefined;
     lastUserTurnId: string;
     lastAssistantTurnId: string;
     lastUserText: string;

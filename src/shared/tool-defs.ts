@@ -329,7 +329,11 @@ export const MCP_TOOLS = [
       type: "object" as const,
       properties: {
         action: { type: "string", enum: ["request", "status", "list"], description: "request, status or list" },
-        kind: { type: "string", enum: ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision"], description: "For request: what he is asked to approve" },
+        kind: { type: "string", enum: ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "issue_key"], description: "For request: what he is asked to approve. issue_key = a revocable access key for an outside agent that reads only the memories and desk items named on it" },
+        name: { type: "string", description: "For issue_key: a short name for the key" },
+        agent: { type: "string", description: "For issue_key: the agent name the key writes under, for example astra" },
+        memories: { type: "array", items: { type: "string" }, description: "For issue_key: the memory ids the key may read" },
+        desk: { type: "array", items: { type: "string" }, description: "For issue_key: the desk item ids the key may list, read and reply on" },
         text: { type: "string", description: "For confirm_memory: the exact memory text" },
         old_text: { type: "string", description: "For replace_belief" },
         new_text: { type: "string", description: "For replace_belief" },

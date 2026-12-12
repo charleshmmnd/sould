@@ -20,8 +20,10 @@ export class FakeDeskAndOwner {
   }
   async queryExec(sql: string, b: Record<string, unknown> = {}): Promise<void> {
     const m = sql.match(/^UPDATE (desk_item:\w+) SET /);
-    if (!m || !sql.includes("status = 'closed'")) throw new Error("unexpected exec: " + sql);
+    if (!m) throw new Error("unexpected exec: " + sql);
     const r = this.desk.get(m[1]!)!;
+    if (sql.includes("replies += $reply")) { (r.replies as unknown[]).push(b.reply); r.status = b.status; r.rounds = b.rounds; return; }
+    if (!sql.includes("status = 'closed'")) throw new Error("unexpected exec: " + sql);
     r.status = "closed"; r.resolution = b.resolution;
     if (sql.includes("owner_approved = true")) r.owner_approved = true;
   }
