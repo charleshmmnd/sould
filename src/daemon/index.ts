@@ -64,6 +64,7 @@ import { handleDesk } from "../tools/desk.js";
 import { handleImportMemories } from "../tools/import-memories.js";
 import { accessFor, RESTRICTED_AGENT_TOOLS } from "../engine/access.js";
 import { handleResources } from "../tools/resources.js";
+import { handlePrivacy } from "../tools/privacy.js";
 import { cleanIdentityToken } from "../shared/agent-identity.js";
 import { handleClusterScan } from "../tools/cluster-scan.js";
 import { handleWhatIsMissing } from "../tools/what-is-missing.js";
@@ -1106,6 +1107,7 @@ async function main(): Promise<void> {
   server.register("tool.desk", wrapToolHandler(handleDesk, "desk"));
   server.register("tool.importMemories", wrapToolHandler(handleImportMemories, "import_memories"));
   server.register("tool.resources", wrapToolHandler(handleResources, "resources"));
+  server.register("tool.privacy", wrapToolHandler(handlePrivacy, "privacy"));
   server.register("tool.clusterScan", wrapToolHandler(handleClusterScan, "cluster_scan"));
   server.register("tool.whatIsMissing", wrapToolHandler(handleWhatIsMissing, "what_is_missing"));
   server.register("tool.createSkill", wrapToolHandler(handleCreateSkill, "create_skill"));

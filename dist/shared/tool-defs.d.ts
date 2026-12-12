@@ -598,6 +598,40 @@ export declare const MCP_TOOLS: readonly [{
         readonly required: readonly ["action"];
     };
 }, {
+    readonly name: "privacy";
+    readonly description: "See and set which privacy class memories carry (general, business, personal, family, legal, financial). An agent outside this machine reads only the classes its policy allows and nothing unclassified. report = counts per class. propose = dry run that suggests a class for every unclassified memory by word rules and shows counts and samples, changing nothing. apply = write the suggested class for the classes named; needs Charles's own words in charles_said. set = put one class on one memory.";
+    readonly inputSchema: {
+        readonly type: "object";
+        readonly properties: {
+            readonly action: {
+                readonly type: "string";
+                readonly enum: readonly ["report", "propose", "apply", "set"];
+                readonly description: "report, propose (dry run), apply (needs charles_said), or set (one memory)";
+            };
+            readonly classes: {
+                readonly type: "array";
+                readonly items: {
+                    readonly type: "string";
+                };
+                readonly description: "For apply: which suggested classes to write, for example [\"business\"]";
+            };
+            readonly charles_said: {
+                readonly type: "string";
+                readonly description: "For apply: Charles's own words approving it";
+            };
+            readonly id: {
+                readonly type: "string";
+                readonly description: "For set: the memory id";
+            };
+            readonly privacy: {
+                readonly type: "string";
+                readonly enum: readonly ["general", "business", "personal", "family", "legal", "financial"];
+                readonly description: "For set: the class";
+            };
+        };
+        readonly required: readonly ["action"];
+    };
+}, {
     readonly name: "resources";
     readonly description: "Resource accountability. Read what the machine the memory runs on can take (disk, memory, load, and what Sould itself holds), or ask whether a job fits before starting it. Use check before anything that writes a lot: a build, a render, a download, a backup. It measures and reports; it deletes nothing. A server is a different machine and must be read there.";
     readonly inputSchema: {

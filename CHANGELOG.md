@@ -4,6 +4,11 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-12
+
+### Added
+- **`privacy` tool: sort older memories into privacy classes.** Almost everything saved before the shared-memory work has no class, and a remote agent reads nothing unclassified. `report` counts memories per class. `propose` is a dry run: it reads every unclassified memory, suggests a class by word rules that lean private (a work note that mentions the court case is classed legal; anything matching no rule stays unclassified), and shows counts and samples without changing anything. `apply` writes the suggested class for the classes named and needs Charles's own words; it never overwrites a class already set. `set` classes one memory. Local agents only.
+
 ## [0.12.2] - 2026-12-12
 
 ### Fixed

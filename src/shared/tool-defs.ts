@@ -320,6 +320,21 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "privacy",
+    description: "See and set which privacy class memories carry (general, business, personal, family, legal, financial). An agent outside this machine reads only the classes its policy allows and nothing unclassified. report = counts per class. propose = dry run that suggests a class for every unclassified memory by word rules and shows counts and samples, changing nothing. apply = write the suggested class for the classes named; needs Charles's own words in charles_said. set = put one class on one memory.",
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        action: { type: "string", enum: ["report", "propose", "apply", "set"], description: "report, propose (dry run), apply (needs charles_said), or set (one memory)" },
+        classes: { type: "array", items: { type: "string" }, description: "For apply: which suggested classes to write, for example [\"business\"]" },
+        charles_said: { type: "string", description: "For apply: Charles's own words approving it" },
+        id: { type: "string", description: "For set: the memory id" },
+        privacy: { type: "string", enum: ["general", "business", "personal", "family", "legal", "financial"], description: "For set: the class" },
+      },
+      required: ["action"],
+    },
+  },
+  {
     name: "resources",
     description: "Resource accountability. Read what the machine the memory runs on can take (disk, memory, load, and what Sould itself holds), or ask whether a job fits before starting it. Use check before anything that writes a lot: a build, a render, a download, a backup. It measures and reports; it deletes nothing. A server is a different machine and must be read there.",
     inputSchema: {
@@ -357,4 +372,5 @@ export const MCP_TO_IPC_METHOD: Record<string, IpcMethod> = {
   desk: "tool.desk",
   import_memories: "tool.importMemories",
   resources: "tool.resources",
+  privacy: "tool.privacy",
 };

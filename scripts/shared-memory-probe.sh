@@ -45,3 +45,10 @@ LET \$only = 'astra'; SELECT * FROM desk_item WHERE status != 'closed' AND (to =
 
 echo "--- provenance for several rows in one query (expect three rows, ids as table:key)"
 q "SELECT id, author, verify_status, privacy FROM memory:old1, memory:new1, memory:imp1, memory:missing;" | show
+
+echo "--- privacy tool statements: count by class, list unclassified, class several at once where none is set"
+q "SELECT privacy, count() AS n FROM memory WHERE (status = 'active' OR status IS NONE) GROUP BY privacy;" | show
+q "SELECT id, text FROM memory WHERE privacy IS NONE AND (status = 'active' OR status IS NONE) ORDER BY id LIMIT 1000 START 0;" | show
+q "LET \$cls = 'business'; LET \$by = 'claude-code'; LET \$basis = 'probe';
+UPDATE memory:old1, memory:new1, memory:imp1 SET privacy = \$cls, privacy_set_by = \$by, privacy_basis = \$basis WHERE privacy IS NONE;
+SELECT id, privacy, privacy_set_by FROM memory ORDER BY id;" | show
