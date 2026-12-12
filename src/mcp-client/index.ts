@@ -36,6 +36,7 @@ import { ensureDaemon, resolveTransport } from "./daemon-spawn.js";
 import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
 import { IpcErrorCode } from "../shared/ipc-types.js";
 import { log } from "../engine/log.js";
+import { resolveAgentIdentity } from "../shared/agent-identity.js";
 
 const CLIENT_VERSION = "0.10.18";
 
@@ -84,6 +85,8 @@ export function resolveSessionId(
 }
 
 const SESSION_ID = resolveSessionId();
+/** Which host this relay serves (claude-code, codex, ...) and its model when known. Sent with every tool call. */
+const AGENT = resolveAgentIdentity();
 
 /** Decide what to do given a version-mismatch outcome from meta.requestSupersede.
  *  Pure function so the policy is testable without real socket setup. */
@@ -297,7 +300,7 @@ async function handleToolCall(
     const client = await getOrConnectIpc();
     const result = await client.call<{ content: Array<{ type: "text"; text: string }> }>(
       ipcMethod,
-      { sessionId: SESSION_ID, args },
+      { sessionId: SESSION_ID, agent: AGENT.agent, model: AGENT.model, args },
       TOOL_TIMEOUT_MS[toolName],
     );
     return result;
@@ -325,7 +328,7 @@ async function handleToolCall(
         const client = await getOrConnectIpc();
         const result = await client.call<{ content: Array<{ type: "text"; text: string }> }>(
           ipcMethod,
-          { sessionId: SESSION_ID, args },
+          { sessionId: SESSION_ID, agent: AGENT.agent, model: AGENT.model, args },
           TOOL_TIMEOUT_MS[toolName],
         );
         return result;

@@ -100,6 +100,18 @@ export interface CommitMemoryData {
   precomputedVec?: number[] | null;
   /** 0.7.26: project scope — see CommitConceptData.projectId. */
   projectId?: string;
+  /** 1.0 authorship. Who wrote the record (claude-code, codex, ...), the model when known,
+   *  whether the writer checked the claim itself (true) or is passing on something it did
+   *  not check (false), and what the check or source was. All optional: a caller that knows
+   *  nothing stamps nothing, and the row reads as 'author unknown'. */
+  provenance?: Provenance;
+}
+
+export interface Provenance {
+  author?: string;
+  authorModel?: string;
+  verified?: boolean;
+  evidence?: string;
 }
 
 export interface CommitArtifactData {
@@ -628,6 +640,14 @@ async function commitMemory(
     data.embeddingText,
   );
   let edges = 0;
+
+  // 2b. 1.0 authorship: stamp who wrote it. First writer wins: a byte-identical re-save by
+  //     another model must not take over authorship, so two models repeating one claim
+  //     still show as one source.
+  if (memoryId && data.provenance) {
+    try { await store.stampProvenance(memoryId, data.provenance); }
+    catch (e) { swallow.warn(`${logTag}:provenance`, e); }
+  }
 
   // 3. Auto-seal: memory → concepts (about_concept) by semantic similarity.
   //    Previously this linking was only done inside the dormant memory-daemon;

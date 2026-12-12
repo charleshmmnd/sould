@@ -13,6 +13,12 @@ export class SessionState {
   readonly sessionId: string;
   readonly sessionKey: string;
 
+  /** 1.0 authorship: the host this session's relay serves (claude-code, codex, ...) and its
+   *  model when known. Set by the daemon's tool wrapper from each call; empty when the relay
+   *  predates 1.0. Stamped onto records this session writes. */
+  agent = "";
+  agentModel = "";
+
   // Turn tracking
   lastUserTurnId = "";
   lastAssistantTurnId = "";

@@ -197,6 +197,10 @@ export interface MetaHealthResponse {
  *  daemon dispatches by method name to the right handler. */
 export interface ToolOrHookRequest extends IpcEnvelope {
   args: IpcPayload;
+  /** 1.0: the host the calling relay serves (claude-code, codex, ...). Absent from pre-1.0 relays. */
+  agent?: string;
+  /** 1.0: the calling model when the host exposes it. */
+  model?: string;
 }
 
 /** JSON-RPC framing notes (informational — actual framing handled by transport):

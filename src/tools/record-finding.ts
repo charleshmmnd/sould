@@ -39,6 +39,11 @@ export async function handleRecordFinding(
   const text = String(args.text ?? "").trim();
   const why = typeof args.why === "string" ? args.why.trim() : "";
   const importance = typeof args.importance === "number" ? args.importance : undefined;
+  // 1.0 authorship: `verified: true` means the writer checked this itself this session and
+  // `evidence` says how (the command, file, or the person's own words). Left out, the record
+  // is stored as assumed.
+  const verified = args.verified === true;
+  const evidence = typeof args.evidence === "string" ? stripStructuralTags(args.evidence.trim()) : "";
 
   if (!findingType || !["decision", "correction", "preference", "fact"].includes(findingType)) {
     return {
@@ -75,8 +80,18 @@ export async function handleRecordFinding(
       importance: importance ?? DEFAULT_IMPORTANCE[findingType],
       category: findingType,
       sessionId: session.sessionId,
+      provenance: session.agent
+        ? { author: session.agent, authorModel: session.agentModel || undefined, verified, evidence: evidence || undefined }
+        : undefined,
     },
   );
+
+  // Report what the row actually carries: on a re-save of identical text the first writer
+  // keeps authorship, and the caller should see that rather than its own name.
+  let stamped: { author?: string; author_model?: string; verify_status?: string } = {};
+  if (id && session.agent) {
+    try { stamped = (await state.store.getProvenance([id])).get(id) ?? {}; } catch { /* report only */ }
+  }
 
   return {
     content: [{
@@ -85,6 +100,9 @@ export async function handleRecordFinding(
         ok: Boolean(id),
         memory_id: id,
         category: findingType,
+        author: stamped.author ?? null,
+        author_model: stamped.author_model ?? null,
+        verify_status: stamped.verify_status ?? null,
         edges_created: edges,
         stored_text_preview: storedText.slice(0, 160) + (storedText.length > 160 ? "..." : ""),
       }, null, 2),
