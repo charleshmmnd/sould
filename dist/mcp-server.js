@@ -42,6 +42,8 @@ import { handleWhatIsMissing } from "./tools/what-is-missing.js";
 import { handleCreateSkill } from "./tools/create-skill.js";
 import { handleGetSkillBody } from "./tools/get-skill-body.js";
 import { handleUpdateSkill } from "./tools/update-skill.js";
+import { handleDesk } from "./tools/desk.js";
+import { resolveAgentIdentity } from "./shared/agent-identity.js";
 import { log } from "./engine/log.js";
 import { runBootstrapMaintenance } from "./engine/maintenance.js";
 // ── Global state ──────────────────────────────────────────────────────────────
@@ -322,6 +324,29 @@ const TOOLS = [
             required: ["name"],
         },
     },
+    {
+        name: "desk",
+        description: "The shared desk between the models that work on this memory (Claude Code and Codex). Leave work for the other agent or pick up what it left: post a task, ask for an independent review of a claim, reply with a verdict, claim a task, close it. A review cannot be agreed by the agent that asked for it, agreement needs evidence of your own check, and after three disputed rounds the item stops and waits for Charles. Check the desk with action=list mine=true when you start work.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                action: { type: "string", enum: ["post", "list", "read", "claim", "reply", "close"], description: "post = leave an item; list = see the desk; read = one item with its replies; claim = take a task; reply = answer with a verdict; close = finish it" },
+                kind: { type: "string", enum: ["task", "review", "question", "note"], description: "For post. review = a claim you want the other agent to check independently" },
+                title: { type: "string", description: "For post. One short line" },
+                body: { type: "string", description: "For post and reply. For a review: the claim, and where the other agent can check it for itself. Do not include your own answer if you want an independent count." },
+                to: { type: "string", description: "For post. Which agent it is for (claude-code, codex). Leave out for anyone" },
+                project: { type: "string", description: "For post. The project this belongs to" },
+                evidence: { type: "string", description: "For post and reply. What you checked yourself and what it showed. Required to agree with a review" },
+                id: { type: "string", description: "For read, claim, reply, close. The desk item id" },
+                verdict: { type: "string", enum: ["agree", "disagree", "changes", "info"], description: "For reply. info = a comment that judges nothing" },
+                status: { type: "string", description: "For list. open, claimed, agreed, needs_charles, closed or all. Default: everything not closed" },
+                mine: { type: "boolean", description: "For list. Only what is waiting on you" },
+                resolution: { type: "string", description: "For close. What was done or decided" },
+                charles_said: { type: "string", description: "For close. Charles's own words, required to close an item that is waiting for him" },
+            },
+            required: ["action"],
+        },
+    },
 ];
 // ── Tool handlers ─────────────────────────────────────────────────────────────
 /** Get or create a session for tool calls. Uses SOULD_SESSION_ID env var or a default. */
@@ -357,6 +382,12 @@ async function handleToolCall(name, args) {
         return { content: [{ type: "text", text: msg }] };
     }
     const session = getSession();
+    // 1.0 authorship: this single-process entry is its own relay, so it names its host itself.
+    if (!session.agent) {
+        const who = resolveAgentIdentity();
+        session.agent = who.agent;
+        session.agentModel = who.model;
+    }
     // Outer try/catch wraps the entire dispatch so handler exceptions surface
     // as tool-result content (which the model can interpret + recover from)
     // instead of bubbling up as raw JSON-RPC errors that confuse the client.
@@ -396,6 +427,8 @@ async function handleToolCall(name, args) {
                 return await handleGetSkillBody(globalState, session, args);
             case "update_skill":
                 return await handleUpdateSkill(globalState, session, args);
+            case "desk":
+                return await handleDesk(globalState, session, args);
             default:
                 return { content: [{ type: "text", text: `Unknown tool: ${name}` }] };
         }

@@ -1,0 +1,59 @@
+/**
+ * desk MCP tool: the shared desk between the models that work on one memory.
+ * The rules live in src/engine/desk.ts; this is the tool surface.
+ */
+
+import type { GlobalPluginState, SessionState } from "../engine/state.js";
+import {
+  DeskError, deskClaim, deskClose, deskFull, deskLine, deskList, deskPost, deskRead, deskReply,
+  type DeskStore,
+} from "../engine/desk.js";
+
+type ToolResult = { content: Array<{ type: "text"; text: string }> };
+const say = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
+
+export async function handleDesk(
+  state: GlobalPluginState,
+  session: SessionState,
+  args: Record<string, unknown>,
+): Promise<ToolResult> {
+  const store = state.store as unknown as DeskStore;
+  if (!store.isAvailable()) return say("The memory database is not reachable, so the desk cannot be read or written right now.");
+  const actor = { agent: session.agent, model: session.agentModel || undefined };
+  const action = String(args.action ?? "list");
+  try {
+    switch (action) {
+      case "post": {
+        const item = await deskPost(store, actor, args);
+        return say(`Posted.\n${deskLine(item)}`);
+      }
+      case "list": {
+        const items = await deskList(store, actor, args);
+        if (items.length === 0) return say("The desk is empty for that filter.");
+        const waiting = items.filter((i) => i.status === "needs_charles").length;
+        return say([
+          `${items.length} desk ${items.length === 1 ? "item" : "items"}${waiting ? `, ${waiting} waiting for Charles` : ""}:`,
+          ...items.map(deskLine),
+        ].join("\n"));
+      }
+      case "read":
+        return say(deskFull(await deskRead(store, args)));
+      case "claim":
+        return say(`Claimed.\n${deskLine(await deskClaim(store, actor, args))}`);
+      case "reply": {
+        const item = await deskReply(store, actor, args);
+        const note = item.status === "needs_charles"
+          ? "\nThat was the last round. It now waits for Charles: show him both positions."
+          : "";
+        return say(`Reply recorded.\n${deskLine(item)}${note}`);
+      }
+      case "close":
+        return say(`Closed.\n${deskLine(await deskClose(store, actor, args))}`);
+      default:
+        return say(`Unknown desk action "${action}". Use post, list, read, claim, reply or close.`);
+    }
+  } catch (e) {
+    if (e instanceof DeskError) return say(`Desk: ${e.message}`);
+    throw e;
+  }
+}

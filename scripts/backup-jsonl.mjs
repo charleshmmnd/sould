@@ -53,6 +53,7 @@ const NODE_TABLES = [
   "memory_utility_cache", "soul", "graduation_event",
   "maturity_stage", "pending_work", "turn_score",
   "embedding_cache", "maintenance_runs", "turn_archive",
+  "desk_item",
 ];
 
 /** Edge tables (RELATION tables in schema.surql). */

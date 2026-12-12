@@ -259,6 +259,29 @@ export const MCP_TOOLS = [
       required: ["name"],
     },
   },
+  {
+    name: "desk",
+    description: "The shared desk between the models that work on this memory (Claude Code and Codex). Leave work for the other agent or pick up what it left: post a task, ask for an independent review of a claim, reply with a verdict, claim a task, close it. A review cannot be agreed by the agent that asked for it, agreement needs evidence of your own check, and after three disputed rounds the item stops and waits for Charles. Check the desk with action=list mine=true when you start work.",
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        action: { type: "string", enum: ["post", "list", "read", "claim", "reply", "close"], description: "post = leave an item; list = see the desk; read = one item with its replies; claim = take a task; reply = answer with a verdict; close = finish it" },
+        kind: { type: "string", enum: ["task", "review", "question", "note"], description: "For post. review = a claim you want the other agent to check independently" },
+        title: { type: "string", description: "For post. One short line" },
+        body: { type: "string", description: "For post and reply. For a review: the claim, and where the other agent can check it for itself. Do not include your own answer if you want an independent count." },
+        to: { type: "string", description: "For post. Which agent it is for (claude-code, codex). Leave out for anyone" },
+        project: { type: "string", description: "For post. The project this belongs to" },
+        evidence: { type: "string", description: "For post and reply. What you checked yourself and what it showed. Required to agree with a review" },
+        id: { type: "string", description: "For read, claim, reply, close. The desk item id" },
+        verdict: { type: "string", enum: ["agree", "disagree", "changes", "info"], description: "For reply. info = a comment that judges nothing" },
+        status: { type: "string", description: "For list. open, claimed, agreed, needs_charles, closed or all. Default: everything not closed" },
+        mine: { type: "boolean", description: "For list. Only what is waiting on you" },
+        resolution: { type: "string", description: "For close. What was done or decided" },
+        charles_said: { type: "string", description: "For close. Charles's own words, required to close an item that is waiting for him" },
+      },
+      required: ["action"],
+    },
+  },
 ] as const;
 
 /** Map MCP tool name (snake_case, what Claude Code sends) to IPC method name
@@ -281,4 +304,5 @@ export const MCP_TO_IPC_METHOD: Record<string, IpcMethod> = {
   create_skill: "tool.createSkill",
   get_skill_body: "tool.getSkillBody",
   update_skill: "tool.updateSkill",
+  desk: "tool.desk",
 };

@@ -212,6 +212,12 @@ DEFINE FIELD IF NOT EXISTS cleanup_completed ON session TYPE bool DEFAULT false;
 -- and introspect/audit queries can rely on a typed column.
 DEFINE FIELD IF NOT EXISTS cleanup_claim_token ON session TYPE option<string>;
 
+-- 1.0: the shared desk between the models that work on one memory (src/engine/desk.ts).
+DEFINE TABLE IF NOT EXISTS desk_item SCHEMALESS;
+DEFINE FIELD IF NOT EXISTS created_at ON desk_item TYPE datetime DEFAULT time::now();
+DEFINE FIELD IF NOT EXISTS updated_at ON desk_item TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS desk_item_status ON desk_item FIELDS status;
+
 -- Long-term memory (episodic → consolidated)
 DEFINE TABLE IF NOT EXISTS memory SCHEMALESS;
 DEFINE FIELD IF NOT EXISTS text ON memory TYPE string;
