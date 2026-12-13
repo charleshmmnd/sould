@@ -41,6 +41,14 @@ export class DeskError extends Error {
 function text(v, max) {
     return typeof v === "string" ? v.trim().slice(0, max) : "";
 }
+/** Words somebody wrote are never cut short without saying so: over the limit is refused, with both numbers,
+ *  so the writer sends it in parts. (2026-12-13: a 12,051 character manuscript was cut to 6,000 and reported as posted.) */
+function whole(v, max, field) {
+    const t = typeof v === "string" ? v.trim() : "";
+    if (t.length > max)
+        throw new DeskError(`"${field}" is ${t.length} characters and the desk keeps at most ${max}. Nothing was saved. Send it in parts of at most ${max} characters each.`);
+    return t;
+}
 function needId(v) {
     const id = text(v, 80);
     if (!ID_RE.test(id))
@@ -179,8 +187,8 @@ export async function deskPost(store, actor, args) {
     const kind = text(args.kind, 20);
     if (!DESK_KINDS.includes(kind))
         throw new DeskError(`"kind" must be one of: ${DESK_KINDS.join(", ")}`);
-    const title = text(args.title, TITLE_MAX);
-    const body = text(args.body, BODY_MAX);
+    const title = whole(args.title, TITLE_MAX, "title");
+    const body = whole(args.body, BODY_MAX, "body");
     if (title.length < 4)
         throw new DeskError(`"title" is required (a short line saying what this is)`);
     if (kind !== "note" && body.length < 10)
@@ -191,7 +199,7 @@ export async function deskPost(store, actor, args) {
     const to = text(args.to, 64).toLowerCase();
     if (to)
         record.to = to;
-    const evidence = text(args.evidence, EVIDENCE_MAX);
+    const evidence = whole(args.evidence, EVIDENCE_MAX, "evidence");
     if (evidence)
         record.evidence = evidence;
     const project = text(args.project, 80);
@@ -265,10 +273,10 @@ export async function deskReply(store, actor, args) {
     const verdict = (text(args.verdict, 20) || "info");
     if (!DESK_VERDICTS.includes(verdict))
         throw new DeskError(`"verdict" must be one of: ${DESK_VERDICTS.join(", ")}`);
-    const body = text(args.body, BODY_MAX);
+    const body = whole(args.body, BODY_MAX, "body");
     if (body.length < 3)
         throw new DeskError(`"body" is required`);
-    const evidence = text(args.evidence, EVIDENCE_MAX);
+    const evidence = whole(args.evidence, EVIDENCE_MAX, "evidence");
     const item = await load(store, id);
     if (item.status === "closed")
         throw new DeskError(`${id} is closed`);
@@ -309,10 +317,10 @@ export function deskNeedsOwner(item) {
 export async function deskClose(store, actor, args, opts = {}) {
     const me = needActor(actor);
     const id = needId(args.id);
-    const resolution = text(args.resolution, BODY_MAX);
+    const resolution = whole(args.resolution, BODY_MAX, "resolution");
     if (resolution.length < 5)
         throw new DeskError(`"resolution" is required: what was done or decided`);
-    const charlesSaid = text(args.charles_said, EVIDENCE_MAX);
+    const charlesSaid = whole(args.charles_said, EVIDENCE_MAX, "charles_said");
     const item = await load(store, id);
     if (item.status === "closed")
         throw new DeskError(`${id} is already closed`);

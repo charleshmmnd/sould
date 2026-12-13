@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+- Fixed: the desk cut a long title, body, evidence or resolution at its limit and reported it as posted. A 12,051 character manuscript reached its reviewer as 6,000 characters ending mid word. Text over the limit is now refused with both numbers and nothing is saved, so the writer sends it in parts.
+
 ## [0.15.2] - 2026-12-12
 
 - Fixed, found by Astra reviewing 0.15.1: an event the receiver refused for good (HTTP 413) or that was too large to send was counted as sent. It is now counted as refused, is never retried, does not use the hourly allowance, and is logged as not delivered. A delivery is counted only when a receiver answers 2xx. One receiver's refusal no longer hides another receiver's failure, which is still retried.

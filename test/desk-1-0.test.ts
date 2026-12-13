@@ -74,6 +74,28 @@ describe("posting", () => {
   });
 });
 
+describe("long text is refused, never cut (2026-12-13: a manuscript was cut to 6,000 characters and reported as posted)", () => {
+  const long = "word ".repeat(1300).trim();                       // 6,499 characters
+  it("a body over the limit is refused with both numbers and nothing is saved", async () => {
+    await expect(deskPost(store, claude, { ...review, body: long })).rejects.toThrow(/6499 characters.*at most 6000.*Nothing was saved/);
+    expect(store.rows.size).toBe(0);
+  });
+  it("a body exactly at the limit is kept whole", async () => {
+    const exact = "x".repeat(6000);
+    const item = await deskPost(store, claude, { ...review, body: exact });
+    expect(item.body).toBe(exact);
+  });
+  it("a long reply, long evidence and a long resolution are refused the same way and the item is unchanged", async () => {
+    const item = await deskPost(store, claude, { ...review, to: "codex" });
+    await expect(deskReply(store, codex, { id: item.id, verdict: "info", body: long })).rejects.toThrow(/"body" is 6499/);
+    await expect(deskReply(store, codex, { id: item.id, verdict: "info", body: "fine", evidence: "e".repeat(2001) })).rejects.toThrow(/"evidence" is 2001/);
+    await expect(deskClose(store, claude, { id: item.id, resolution: long })).rejects.toThrow(/"resolution" is 6499/);
+    const after = store.rows.get(item.id)!;
+    expect(after.replies as unknown[]).toHaveLength(0);
+    expect(after.status).toBe("open");
+  });
+});
+
 describe("independent review", () => {
   it("the asker cannot agree with its own review", async () => {
     const item = await deskPost(store, claude, review);
