@@ -155,7 +155,10 @@ export function checkReading(raw: unknown, file: string, now: number): ReadingRo
 
   if (kind === "recording") {
     // Idle, working, stalled and failed are four different things.
-    const q = count(r.queued), run = count(r.running), failed = count(r.failed ?? 0);
+    // A source that cannot count failures leaves `failed` out. That is "not measured", never 0:
+    // a made-up 0 reads the same for no failures and for a failure nobody logged (Astra, 2026-12-13).
+    const measured = r.failed !== undefined && r.failed !== null;
+    const q = count(r.queued), run = count(r.running), failed = measured ? count(r.failed) : 0;
     if (q === null || run === null || failed === null) return "a recording reading needs queued and running (whole numbers), and failed if any";
     let state = q === 0 && run === 0 ? "idle" : run > 0 ? "running" : "queued, none running";
     if (run > 0) {
@@ -164,7 +167,7 @@ export function checkReading(raw: unknown, file: string, now: number): ReadingRo
       extra.push({ label: "last progress", value: `${new Date(p).toISOString()} (${span((now - p) / 1000)} ago)` });
       if ((now - p) / 1000 > stall) { state = "STALLED"; warnings.unshift(`${run} ${run === 1 ? "job is" : "jobs are"} running and nothing has progressed for ${span((now - p) / 1000)} (a stall after ${span(stall)}).`); }
     }
-    extra.unshift({ label: "jobs", value: `${state}: ${q} queued, ${run} running, ${failed} failed` });
+    extra.unshift({ label: "jobs", value: `${state}: ${q} queued, ${run} running, ${measured ? `${failed} failed` : "failures not measured"}` });
     if (failed > 0) warnings.unshift(`${failed} recording ${failed === 1 ? "job" : "jobs"} failed.`);
   }
   facts.unshift(...extra);

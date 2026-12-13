@@ -193,3 +193,18 @@ describe("in the Command Center", () => {
     expect(snap.desk.ok).toBe(false);
   });
 });
+
+describe("a recording source that cannot count failures", () => {
+  const base = { kind: "recording", name: "voice", ok: true, summary: "idle", good_for_s: 300, at: "2026-12-13T12:00:00Z", queued: 0, running: 0 };
+  const now = Date.parse("2026-12-13T12:00:10Z");
+  const jobs = (o: object) => { const r = checkReading({ ...base, id: "voice", ...o }, "voice.json", now); return JSON.stringify(r); };
+  it("says failures are not measured, and never shows a zero it did not count", () => {
+    expect(jobs({})).toContain("failures not measured");
+    expect(jobs({})).not.toContain("0 failed");
+  });
+  it("a counted zero and a counted failure are both shown as counted", () => {
+    expect(jobs({ failed: 0 })).toContain("0 failed");
+    expect(jobs({ failed: 2 })).toContain("2 recording jobs failed");
+  });
+});
+
