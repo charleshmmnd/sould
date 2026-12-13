@@ -664,6 +664,10 @@ export declare const MCP_TOOLS: readonly [{
                 readonly type: "string";
                 readonly description: "For claim. What was done";
             };
+            readonly target: {
+                readonly type: "string";
+                readonly description: "For claim. Exactly what the claim covers, so the check is made on the same thing: a version, a commit, a page address. The verification has to name it";
+            };
             readonly verifier: {
                 readonly type: "string";
                 readonly description: "For claim. The other agent that will check it (for example astra). Default: whoever asked, when that is an agent";
@@ -674,7 +678,7 @@ export declare const MCP_TOOLS: readonly [{
             };
             readonly evidence: {
                 readonly type: "string";
-                readonly description: "For claim: what you ran or read and what it showed. For verify: three lines, Checked: ..., Expected: ..., Observed: .... For reopen: what you saw that shows it is not done";
+                readonly description: "For claim: what you ran or read and what it showed. For verify: three lines, Checked: ... (naming the claim's target), Expected: ..., Observed: .... For reopen: what you saw that shows it is not done";
             };
             readonly note: {
                 readonly type: "string";

@@ -21,18 +21,23 @@ const ob = (over: Partial<Obligation> = {}): Obligation => ({
   id: "obligation:a1", title: "Fix the price", asked: "Fix the price on the page", asked_by: "astra", recorded_by: "claude-code", owner: "claude-code",
   evidence_required: "The live page shows 19.99", status: "open", history: [ev("opened", "2026-12-01T00:00:00Z")], revision: 1, privacy: "business", ...over,
 });
-const GOOD = "Checked: curl of the live page.\nExpected: 200 and 19.99.\nObserved: 200 and 19.99 once.";
+const GOOD = "Checked: curl of the live page example.test/p as a visitor.\nExpected: status 200 and the price 19.99.\nObserved: status 200 and 19.99 once.";
 
 describe("a verification", () => {
-  const claimed = ob({ status: "claimed_done", history: [ev("opened", "2026-12-01T00:00:00Z"), ev("claimed", "2026-12-02T00:00:00Z", { note: "Changed the template and published it.", evidence: "curl returned 200 and grep -c 19.99 gave 1" })] });
+  const claimed = ob({ status: "claimed_done", history: [ev("opened", "2026-12-01T00:00:00Z"), ev("claimed", "2026-12-02T00:00:00Z", { note: "Changed the template and published it.", evidence: "curl returned 200 and grep -c 19.99 gave 1", target: "example.test/p" })] });
   it("states what was checked, expected and observed", () => {
     expect(verifyProblem(GOOD, claimed)).toBe("");
     expect(verifyProblem("looks good", claimed)).toMatch(/Checked/);
     expect(verifyProblem("I read all of it and I am confident that the work is right and complete.", claimed)).toMatch(/missing/);
-    expect(verifyProblem("Checked: the page, in detail, twice over.\nObserved: it was fine and showed the price.", claimed)).toMatch(/Expected:/);
+    expect(verifyProblem("Checked: the page example.test/p, in detail, twice over.\nObserved: it was fine and showed the price.", claimed)).toMatch(/Expected:/);
+  });
+  it("is refused when its three parts say nothing, or it does not name the claim's target", () => {
+    expect(verifyProblem("Checked: pending\nExpected: pending\nObserved: pending for now, will do", claimed)).toMatch(/says nothing/);
+    expect(verifyProblem("Checked: n/a.\nExpected: the page shows the new price.\nObserved: the page shows the new price.", claimed)).toMatch(/says nothing/);
+    expect(verifyProblem("Checked: I fetched a page as a visitor.\nExpected: status 200 and 19.99.\nObserved: status 200 and 19.99.", claimed)).toMatch(/name it: example\.test\/p/);
   });
   it("is refused when it only repeats the claim, also with spaces added", () => {
-    expect(verifyProblem("Checked: Expected: Observed: curl  returned 200 and grep -c 19.99   gave 1 ", claimed)).toMatch(/repeats the claim/);
+    expect(verifyProblem("Checked: on example.test/p curl  returned 200 and grep -c 19.99   gave 1 Expected: curl returned 200 and grep -c 19.99 gave 1 Observed: curl returned 200 and grep -c 19.99 gave 1", claimed)).toMatch(/repeats the claim/);
   });
 });
 

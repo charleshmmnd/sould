@@ -46,6 +46,10 @@ export interface ObligationEvent {
     at: string;
     note?: string;
     evidence?: string;
+    /** On a claim: exactly what the claim covers (a version, a commit, a page address). The verification has to name it. */
+    target?: string;
+    /** On a claim: the proof criteria as they stood when it was made. */
+    criteria?: string;
     /** A random id, so a writer can tell its own event from another's written in the same instant. */
     event_id: string;
 }
@@ -93,7 +97,12 @@ export declare function obligationClaim(store: ObligationStore, actor: Obligatio
     obligation: Obligation;
     review: DeskItem;
 }>;
-/** Why this text is not a verification, or "" when it is one. */
+/**
+ * Why this text is not a verification, or "" when it is one. What can be checked in text is
+ * checked: all three parts are there and each says something, the claim's target is named,
+ * and it is not the claim copied. Whether the check was really made cannot be read from
+ * text; that is why it is kept on record under the verifier's name and shown to the owner.
+ */
 export declare function verifyProblem(evidence: string, o: Obligation): string;
 /** A different agent checked one claim. */
 export declare function obligationVerify(store: ObligationStore, actor: ObligationActor, args: Record<string, unknown>): Promise<Obligation>;

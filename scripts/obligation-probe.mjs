@@ -28,8 +28,8 @@ let failed = 0;
 const check = (name, ok, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  (" + String(detail).slice(0, 200) + ")" : ""}`); if (!ok) failed++; };
 const ME = { agent: "claude-code" }, ASTRA = { agent: "astra" }, CODEX = { agent: "codex" };
 const why = async (p) => { try { await p; return ""; } catch (e) { return String(e.message); } };
-const GOOD = "Checked: curl of the live page as a visitor.\nExpected: status 200 and the new price 19.99 in the page.\nObserved: status 200, the page shows 19.99 once.";
-const CLAIM = { done: "Changed the price in the template and published the page.", evidence: "curl https://example.test/p returned 200 and grep -c 19.99 gave 1" };
+const GOOD = "Checked: curl of the live page https://example.test/p as a visitor.\nExpected: status 200 and the new price 19.99 in the page.\nObserved: status 200, the page shows 19.99 once.";
+const CLAIM = { target: "https://example.test/p", done: "Changed the price in the template and published the page.", evidence: "curl https://example.test/p returned 200 and grep -c 19.99 gave 1" };
 
 try {
   for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${DBPORT}/health`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 200)); }
@@ -53,6 +53,13 @@ try {
   check("an agreement without what was checked, expected and observed is refused", /missing/.test(await O.obligationReplyProblem(store, ASTRA, rv, { verdict: "agree", evidence: "I looked at it carefully and it all seems right to me, good work." })));
   await deskReply(store, ASTRA, { id: rv.id, verdict: "info", body: "Seen. I will look." });
   check("an acknowledgment verifies nothing", (await O.obligationFromDeskReply(store, ASTRA, rv, { verdict: "info", body: "Seen." })) === null && (await read(o.id)).status === "claimed_done");
+  check("three lines that say nothing are refused", /says nothing/.test(await O.obligationReplyProblem(store, ASTRA, rv, { verdict: "agree", evidence: "Checked: pending\nExpected: pending\nObserved: pending for now" })));
+  check("a check that does not name the claim's target is refused", /name it/.test(await O.obligationReplyProblem(store, ASTRA, rv, { verdict: "agree", evidence: "Checked: I fetched some page as a visitor.\nExpected: status 200 and the new price.\nObserved: status 200 and the new price." })));
+  check("a third agent that is not the named verifier is refused on the desk", /left for astra/.test(await O.obligationReplyProblem(store, CODEX, rv, { verdict: "agree", evidence: GOOD })) && (await O.obligationFromDeskReply(store, CODEX, rv, { verdict: "agree", evidence: GOOD })) === null);
+  await store.queryExec(`UPDATE ${o.id} SET status = 'verified', verified_by = 'codex' WHERE status = 'claimed_done' AND owner != 'codex' AND (verifier IS NONE OR verifier = 'codex') AND claim_id = $claim AND array::len(history) = 2`, { claim: c.obligation.claim_id });
+  check("and the statement itself refuses a verifier that was not named", (await read(o.id)).status === "claimed_done");
+  check("the claim records its target and the proof criteria as they stood", (await read(o.id)).history[1].target === "https://example.test/p" && /19.99/.test((await read(o.id)).history[1].criteria));
+  check("a claim without a target is not recorded", /target/.test(await why(O.obligationClaim(store, ME, { id: (await open("no target")).id, done: CLAIM.done, evidence: CLAIM.evidence }))));
   check("a good verification passes the check", (await O.obligationReplyProblem(store, ASTRA, rv, { verdict: "agree", evidence: GOOD })) === "");
   await deskReply(store, ASTRA, { id: rv.id, verdict: "agree", body: "Checked it myself.", evidence: GOOD });
   let done = await O.obligationFromDeskReply(store, ASTRA, rv, { verdict: "agree", evidence: GOOD });
@@ -73,7 +80,7 @@ try {
   const back = await O.obligationFromDeskReply(store, ASTRA, reviewA, { verdict: "changes", body: "The page still shows 24.99." });
   check("changes on the review reopens it", back?.outcome === "reopened");
   check("the reopen ended the old review, and the review says why", (await deskRead(store, { id: reviewA.id })).status === "closed" && /reopened/.test((await deskRead(store, { id: reviewA.id })).resolution));
-  const b = await O.obligationClaim(store, ME, { id: o.id, done: "Fixed the second template too and published.", evidence: "curl returned 200 and grep -c 19.99 gave 2 on both pages" });
+  const b = await O.obligationClaim(store, ME, { id: o.id, target: "https://example.test/p", done: "Fixed the second template too and published.", evidence: "curl returned 200 and grep -c 19.99 gave 2 on both pages" });
   check("claim B has its own id and its own review", b.obligation.claim_id !== a.obligation.claim_id && b.review.id !== a.review.id);
   check("verify(A) after reopen and claim B: refused by the tool", /newer claim/.test(await why(O.obligationVerify(store, ASTRA, { id: o.id, claim_id: a.obligation.claim_id, evidence: GOOD }))));
   check("verify(A) through the old review: nothing verified", (await O.obligationFromDeskReply(store, ASTRA, reviewA, { verdict: "agree", evidence: GOOD })) === null && (await read(o.id)).status === "claimed_done");
@@ -101,7 +108,7 @@ try {
   o = await open("private", { privacy: "legal" });
   check("a verifier that may not read the class is refused at the claim", /may not read/.test(await why(O.obligationClaim(store, ME, { id: o.id, ...CLAIM, verifier: "astra" }))) && (await read(o.id)).status === "open");
   check("asked_by charles is stored as a report, not his word", /not confirmed/.test(O.obligationLine(await open("from charles", { asked_by: "charles" }))));
-  check("nothing was deleted", (await O.obligationList(store, { status: "all" })).length === 6);
+  check("nothing was deleted", (await O.obligationList(store, { status: "all" })).length === 7);
 
   // 6. The Command Center's reading of this same data, then through the gateway's real routes.
   const stale = await open("reopened leaves safe to ignore");
@@ -116,6 +123,15 @@ try {
   check("without the owner's session: counts only, no title, request or evidence anywhere", !/plain path|price|curl|Checked:/i.test(JSON.stringify({ ...anon, machine: 0, notConnected: 0 })) && anon.obligations.rows === undefined && anon.desk.rows === undefined && anon.obligations.owed === snap.obligations.owed);
   const late = await centerSnapshot(store, { detail: true, now: Date.now() + 4 * 86400000 });
   check("a claim unverified for more than 3 days is under Needs you", late.obligations.overdue >= 1 && late.needs.some((n) => n.kind === "obligation") && snap.obligations.overdue === 0);
+  const edge = (await O.obligationList(store, { status: "claimed_done" }))[0];
+  const first = O.unverifiedSince(edge), H = 3600000;
+  const at = async (ms) => (await centerSnapshot(store, { detail: true, now: ms })).obligations.rows.find((r) => r.id === edge.id).overdue;
+  check("the 72 hour line: not due one second before, due exactly at it and after", (await at(first + 72 * H - 1000)) === false && (await at(first + 72 * H)) === true && (await at(first + 72 * H + 1000)) === true);
+  const lost = await open("verifier that is not connected");
+  await O.obligationClaim(store, ME, { id: lost.id, ...CLAIM, verifier: "nobody-here" });
+  const strand = await centerSnapshot(store, { detail: true });
+  check("a claim whose verifier has never touched the desk is under Needs you at once", strand.needs.some((n) => n.id === lost.id && /nobody can check/.test(n.text)) && (await centerSnapshot(store, {})).needs.some((n) => /no reviewer/.test(n.text)));
+  check("missed wake: the review is still in the verifier's feed whenever it next looks", (await deskFeed(store, "astra")).filter((i) => /^Verify:/.test(i.title) && i.status === "open").length >= 1);
   const down = await centerSnapshot({ isAvailable: () => false, queryFirst: async () => [], queryExec: async () => {} }, { detail: true });
   check("the database down: every record source says not read, none says zero, and Needs you says so", !down.desk.ok && !down.obligations.ok && !down.approvals.ok && down.machine.ok && down.needs.filter((n) => /could not be read/.test(n.text)).length >= 3 && !("open" in down.desk));
 

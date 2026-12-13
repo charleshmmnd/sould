@@ -60,6 +60,10 @@ export interface ObligationEvent {
   at: string;
   note?: string;
   evidence?: string;
+  /** On a claim: exactly what the claim covers (a version, a commit, a page address). The verification has to name it. */
+  target?: string;
+  /** On a claim: the proof criteria as they stood when it was made. */
+  criteria?: string;
   /** A random id, so a writer can tell its own event from another's written in the same instant. */
   event_id: string;
 }
@@ -110,11 +114,13 @@ function needActor(actor: ObligationActor): string {
   if (!actor.agent || actor.agent === "unknown") throw new ObligationError("an obligation needs to know who is writing. Start the Sould tool client with SOULD_AGENT set.");
   return actor.agent;
 }
-function event(what: ObligationEvent["what"], actor: ObligationActor, extra: { note?: string; evidence?: string } = {}): ObligationEvent {
+function event(what: ObligationEvent["what"], actor: ObligationActor, extra: { note?: string; evidence?: string; target?: string; criteria?: string } = {}): ObligationEvent {
   const e: ObligationEvent = { what, by: actor.agent, at: new Date().toISOString(), event_id: randomBytes(12).toString("hex") };
   if (actor.model) e.by_model = actor.model;
   if (extra.note) e.note = extra.note;
   if (extra.evidence) e.evidence = extra.evidence;
+  if (extra.target) e.target = extra.target;
+  if (extra.criteria) e.criteria = extra.criteria;
   return e;
 }
 function normalize(row: Record<string, unknown>): Obligation {
@@ -180,13 +186,14 @@ export async function obligationList(store: ObligationStore, args: Record<string
   return rows.map(normalize);
 }
 
-function reviewBody(o: Obligation, evidence: string, done: string): string {
+function reviewBody(o: Obligation, evidence: string, done: string, target: string): string {
   return [
     `${o.owner} says this obligation is done and asks you to check it yourself.`,
     "", `Obligation: ${o.id}, claim ${o.claim_id}, revision ${o.revision}`, `What was asked (by ${o.asked_by}): ${o.asked}`,
     "", `Proof that was required when it was opened: ${o.evidence_required}`,
+    "", `Target of this claim (your check has to be made on this, and name it): ${target}`,
     "", `What ${o.owner} did: ${done}`, `What ${o.owner} says shows it: ${evidence}`,
-    "", `To verify: reply "agree", and in "evidence" write three lines: "Checked: ..." (what you ran or read yourself), "Expected: ..." (what the proof required), "Observed: ..." (what you saw). To send it back: reply "changes" or "disagree" and say what failed. If you cannot reach what you would need to check, say so with "info": the claim stays pending. Repeating the claim is not a check.`,
+    "", `To verify: reply "agree", and in "evidence" write three lines: "Checked: ..." (what you ran or read yourself, naming the target above), "Expected: ..." (what the proof required), "Observed: ..." (what you saw). To send it back: reply "changes" or "disagree" and say what failed. If you cannot reach what you would need to check, say so with "info": the claim stays pending. Repeating the claim is not a check.`,
   ].join("\n").slice(0, 5900);
 }
 
@@ -201,6 +208,8 @@ export async function obligationClaim(store: ObligationStore, actor: ObligationA
   const evidence = whole(args.evidence, EVIDENCE_MAX, "evidence");
   if (done.length < 10) throw new ObligationError(`"done" is required: what was done`);
   if (evidence.length < 20) throw new ObligationError(`"evidence" is required: what you ran or read and what it showed. A claim without it is not recorded.`);
+  const target = whole(args.target, 200, "target");
+  if (target.length < 3) throw new ObligationError(`"target" is required: exactly what this claim covers, so the check is made on the same thing (a version, a commit, a page address)`);
   const before = await load(store, id);
   if (before.owner !== me) throw new ObligationError(`${id} is owned by ${before.owner}; only its owner can claim it done`);
   if (before.status !== "open" && before.status !== "reopened") throw new ObligationError(`${id} is ${before.status}; only an open or reopened obligation can be claimed done`);
@@ -211,7 +220,7 @@ export async function obligationClaim(store: ObligationStore, actor: ObligationA
   // The verifier must be allowed to read what the review will quote.
   if (!mayRead(accessFor(verifier), before.privacy)) throw new ObligationError(`${id} is classed "${before.privacy}", which ${verifier} may not read. Name a verifier that may, or have Charles change its class.`);
 
-  const e = event("claimed", actor, { note: done, evidence });
+  const e = event("claimed", actor, { note: done, evidence, target, criteria: before.evidence_required });
   await store.queryExec(
     `UPDATE ${id} SET status = 'claimed_done', verifier = $verifier, claim_id = $claim, history += $e, updated_at = time::now()
        WHERE owner = $me AND status IN ['open', 'reopened'] AND array::len(history) = $revision`, { e, me, verifier, claim: e.event_id, revision: before.revision });
@@ -219,21 +228,40 @@ export async function obligationClaim(store: ObligationStore, actor: ObligationA
   if (!landed(after, e)) throw new ObligationError(`${id} changed while it was being claimed (it is ${after.status}). Nothing was recorded.`);
 
   // This claim's own review. It names the claim, so an answer to it can verify nothing else.
-  const review = await deskPost(store, actor, { kind: "review", to: verifier, title: `Verify: ${after.title}`.slice(0, 200), body: reviewBody(after, evidence, done), evidence, project: after.project });
+  const review = await deskPost(store, actor, { kind: "review", to: verifier, title: `Verify: ${after.title}`.slice(0, 200), body: reviewBody(after, evidence, done, target), evidence, project: after.project });
   await store.queryExec(`UPDATE ${review.id} SET obligation = $id, claim_id = $claim`, { id, claim: e.event_id });
   await store.queryExec(`UPDATE ${id} SET review_item = $review WHERE claim_id = $claim`, { review: review.id, claim: e.event_id });
   return { obligation: await load(store, id), review };
 }
 
-/** Why this text is not a verification, or "" when it is one. */
+const EMPTY_WORDS = /^(pending|todo|tbd|n\/?a|none|nothing|unknown|same|ok|yes|done|see above|as claimed|\.+|-+)?$/i;
+
+/**
+ * Why this text is not a verification, or "" when it is one. What can be checked in text is
+ * checked: all three parts are there and each says something, the claim's target is named,
+ * and it is not the claim copied. Whether the check was really made cannot be read from
+ * text; that is why it is kept on record under the verifier's name and shown to the owner.
+ */
 export function verifyProblem(evidence: string, o: Obligation): string {
-  if (evidence.length < 40) return `a verification says what you checked yourself. Write three lines in "evidence": "Checked: ...", "Expected: ...", "Observed: ..." (a command and its output, a page and what it showed, a count).`;
+  const how = `Write three lines in "evidence": "Checked: ..." (what you ran or read yourself, naming the claim's target), "Expected: ...", "Observed: ...".`;
+  if (evidence.length < 40) return `a verification says what you checked yourself. ${how}`;
   const missing = VERIFY_LABELS.filter((l) => !evidence.toLowerCase().includes(l.toLowerCase()));
-  if (missing.length) return `"evidence" is missing ${missing.join(" and ")} Write all three: what you checked, what the proof required, and what you saw.`;
+  if (missing.length) return `"evidence" is missing ${missing.join(" and ")} ${how}`;
+  // Each part has to say something: the text after its label, up to the next label.
+  const lower = evidence.toLowerCase();
+  const at = VERIFY_LABELS.map((l) => ({ l, i: lower.indexOf(l.toLowerCase()) })).sort((x, y) => x.i - y.i);
+  for (const [n, part] of at.entries()) {
+    const text = evidence.slice(part.i + part.l.length, n + 1 < at.length ? at[n + 1]!.i : undefined).replace(/\s+/g, " ").trim();
+    if (text.length < 12 || EMPTY_WORDS.test(text.replace(/[.!]+$/, ""))) return `"${part.l}" says nothing yet ("${text.slice(0, 30)}"). If you could not make the check, reply with info and the claim stays pending.`;
+  }
   const claim = [...o.history].reverse().find((h) => h.what === "claimed");
+  if (claim?.target && !fold(evidence).includes(fold(claim.target))) return `the check has to be made on the claim's target and name it: ${claim.target}`;
   // Compared without the three labels, so a copied claim with the labels put around it is still a copy.
   const mine = fold(VERIFY_LABELS.reduce((t, l) => t.replace(new RegExp(l, "gi"), " "), evidence));
-  if (claim && [claim.evidence, claim.note].some((t) => t && mine.includes(fold(t)) && fold(t).length > mine.length * 0.6)) return `that evidence repeats the claim. Say what you ran or read yourself and what it showed.`;
+  // What is left when the claim's own words are taken out, however often they were pasted in.
+  let rest = mine;
+  for (const t of [claim?.evidence, claim?.note]) if (t && fold(t).length >= 12) rest = rest.split(fold(t)).join(" ");
+  if (rest.replace(/\s+/g, " ").trim().length < mine.length * 0.4) return `that evidence repeats the claim. Say what you ran or read yourself and what it showed.`;
   return "";
 }
 
@@ -254,7 +282,7 @@ export async function obligationVerify(store: ObligationStore, actor: Obligation
   const e = event("verified", actor, { note: clean(args.note ?? args.body, TEXT_MAX) || undefined, evidence });
   await store.queryExec(
     `UPDATE ${id} SET status = 'verified', verified_by = $me, history += $e, updated_at = time::now()
-       WHERE status = 'claimed_done' AND owner != $me AND claim_id = $claim AND array::len(history) = $revision`,
+       WHERE status = 'claimed_done' AND owner != $me AND (verifier IS NONE OR verifier = $me) AND claim_id = $claim AND array::len(history) = $revision`,
     { e, me, claim, revision: before.revision });
   const after = await load(store, id);
   if (!landed(after, e)) throw new ObligationError(`${id} changed while it was being verified (it is ${after.status}). Nothing was recorded.`);
@@ -317,6 +345,7 @@ export async function obligationReplyProblem(store: ObligationStore, actor: Obli
   const o = await load(store, id).catch(() => null);
   if (!o) return "";
   if (o.owner === actor.agent) return `${id} is ${actor.agent}'s own obligation. A different agent verifies it.`;
+  if (o.verifier && o.verifier !== actor.agent) return `${id} was left for ${o.verifier} to verify, not ${actor.agent}.`;
   if (o.status !== "claimed_done" || o.claim_id !== item.claim_id) return `this review belongs to an older claim on ${id}, which is now ${o.status}. Nothing here can be verified. Look for the newer review.`;
   return verifyProblem(clean(args.evidence, EVIDENCE_MAX), o);
 }
@@ -334,7 +363,7 @@ export async function obligationFromDeskReply(
   const verdict = clean(args.verdict, 20) || "info";
   if (!ID_RE.test(id) || !claim || item.kind !== "review" || verdict === "info") return null;
   const o = await load(store, id).catch(() => null);
-  if (!o || o.status !== "claimed_done" || o.claim_id !== claim || o.owner === actor.agent) return null;
+  if (!o || o.status !== "claimed_done" || o.claim_id !== claim || o.owner === actor.agent || (o.verifier && o.verifier !== actor.agent)) return null;
   try {
     if (verdict === "agree") {
       return { obligation: await obligationVerify(store, actor, { id, claim_id: claim, evidence: args.evidence, note: `on ${item.id}` }), outcome: "verified" };
@@ -384,11 +413,11 @@ export function obligationLine(o: Obligation): string {
 /** The whole obligation, for reading. */
 export function obligationFull(o: Obligation): string {
   const out = [obligationLine(o), "", `Asked: ${o.asked}`, `Proof required: ${o.evidence_required}`];
-  if (o.status === "claimed_done") out.push(`Claim waiting to be verified: claim_id ${o.claim_id}`);
+  if (o.status === "claimed_done") out.push(`Claim waiting to be verified: claim_id ${o.claim_id}, target: ${[...o.history].reverse().find((h) => h.what === "claimed")?.target ?? "not recorded"}`);
   if (o.review_item) out.push(`Review on the desk: ${o.review_item}`);
   out.push("", "History:");
   for (const e of o.history) {
-    out.push(`- ${when(e.at)}  ${e.what} by ${e.by_model ? `${e.by}/${e.by_model}` : e.by}${e.note ? `: ${e.note}` : ""}`);
+    out.push(`- ${when(e.at)}  ${e.what} by ${e.by_model ? `${e.by}/${e.by_model}` : e.by}${e.target ? ` (target: ${e.target})` : ""}${e.note ? `: ${e.note}` : ""}`);
     if (e.evidence) out.push(`  Evidence: ${e.evidence}`);
   }
   return out.join("\n");

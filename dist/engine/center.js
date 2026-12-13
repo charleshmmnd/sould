@@ -183,6 +183,17 @@ export async function centerSnapshot(store, opts = {}) {
         else if (late.length)
             needs.push({ kind: "obligation", text: `${late.length} ${late.length === 1 ? "claim has" : "claims have"} stood unverified for more than 3 days`, next: "Unlock to read" });
     }
+    // A claim whose named verifier has never read or written the desk has nobody to check it:
+    // shown at once, not after three days.
+    if (obligations.ok && desk.ok && agents.ok) {
+        const reach = new Set(agents.rows.filter((a) => a.lastDeskWrite || a.lastKeyCall).map((a) => a.agent));
+        const stranded = owedAll.filter((o) => o.status === "claimed_done" && (!o.verifier || !reach.has(o.verifier)));
+        if (detail)
+            for (const o of stranded)
+                needs.push({ kind: "obligation", id: o.id, text: `"${cut(o.title, 160)}": claimed done, and ${o.verifier || "no verifier"} has never read or written the desk, so nobody can check it`, since: iso(o.updated_at), next: "Name a verifier that is connected, or check it yourself" });
+        else if (stranded.length)
+            needs.push({ kind: "obligation", text: `${stranded.length} ${stranded.length === 1 ? "claim has" : "claims have"} no reviewer that can reach the desk`, next: "Unlock to read" });
+    }
     if (machine.ok)
         for (const w of machine.reading.warnings)
             needs.push({ kind: "machine", text: w, next: "Free space or stop a job before the next large write" });
