@@ -15,6 +15,8 @@ import { accessFor, mayRead } from "./access.js";
 import { DESK_MAX_ROUNDS } from "./desk.js";
 import { OBLIGATION_OWED, UNVERIFIED_ALERT_MS, askedBy, unverifiedSince } from "./obligations.js";
 import { readMachine } from "./resources.js";
+/** How long an outside agent may leave work it was told about unread before the owner is shown it. */
+export const SILENT_AFTER_MS = 10 * 60_000;
 const iso = (v) => {
     const s = v instanceof Date ? v.toISOString() : String(v ?? "");
     return /^\d{4}-\d{2}-\d{2}T/.test(s) ? s : "";
@@ -108,7 +110,7 @@ export async function centerSnapshot(store, opts = {}) {
         };
     });
     const agents = await source(async () => {
-        const keyCalls = await rows(`SELECT agent, at FROM key_access ORDER BY at DESC LIMIT 200`).catch(() => []);
+        const keyCalls = await rows(`SELECT agent, tool, at FROM key_access ORDER BY at DESC LIMIT 400`).catch(() => []);
         const names = new Set();
         for (const i of deskItems) {
             names.add(i.author);
@@ -138,7 +140,9 @@ export async function centerSnapshot(store, opts = {}) {
                 openForIt: deskItems.filter((i) => i.status !== "agreed" && i.status !== "needs_charles" && deskRow(i).turn === agent).length,
                 owes: owedAll.filter((o) => o.owner === agent && o.status !== "claimed_done").length,
                 toVerify: owedAll.filter((o) => o.status === "claimed_done" && o.verifier === agent).length,
-                lastKeyCall: iso(keyCalls.find((k) => k.agent === agent)?.at),
+                // A wake-up event sent TO the agent is on the same record; it is not something the agent did.
+                lastKeyCall: iso(keyCalls.find((k) => k.agent === agent && k.tool !== "event")?.at),
+                lastTold: iso(keyCalls.find((k) => k.agent === agent && k.tool === "event")?.at),
             };
         });
         return { rows: out };
@@ -208,6 +212,27 @@ export async function centerSnapshot(store, opts = {}) {
                 needs.push({ kind: "obligation", id: o.id, text: `"${cut(o.title, 160)}": claimed done, and ${o.verifier || "no verifier"} cannot read its review now (no current access key, or its privacy rules exclude it), so nobody can check it`, since: iso(o.updated_at), next: "Name a verifier that is connected, issue it a key, or check it yourself" });
         else if (stranded.length)
             needs.push({ kind: "obligation", text: `${stranded.length} ${stranded.length === 1 ? "claim has" : "claims have"} no reviewer that can reach the desk now`, next: "Unlock to read" });
+    }
+    // An outside agent that was sent a wake-up and has made no call since has not been woken,
+    // whatever its service answered. The gateway can only see that the event was accepted; this
+    // is the other half: nothing came back. Shown after ten minutes, so the owner need not guess.
+    if (desk.ok && agents.ok) {
+        for (const a of agents.rows) {
+            if (!a.lastTold)
+                continue;
+            const unread = deskItems.filter((i) => {
+                const r = deskRow(i);
+                return r.turn === a.agent && i.status !== "agreed" && i.status !== "needs_charles" && i.status !== "closed" && r.updated && now - Date.parse(r.updated) >= SILENT_AFTER_MS && a.lastKeyCall < r.updated && a.lastTold >= r.updated.slice(0, 16);
+            });
+            if (!unread.length)
+                continue;
+            const oldest = unread.map((i) => deskRow(i).updated).sort()[0];
+            const mins = Math.floor((now - Date.parse(oldest)) / 60_000);
+            if (detail)
+                needs.push({ kind: "desk", id: unread[0].id, text: `${a.agent} was sent a wake-up for ${unread.length === 1 ? `"${cut(unread[0].title, 120)}"` : `${unread.length} desk items`} and has made no call since (${mins} minutes). Its service took the wake-up; the agent did not start`, since: oldest, next: `Nudge ${a.agent} yourself, and look at its side for why it did not start` });
+            else
+                needs.push({ kind: "desk", text: `${a.agent} was sent a wake-up ${mins} minutes ago and has not started`, next: "Nudge it, or unlock to read" });
+        }
     }
     if (machine.ok)
         for (const w of machine.reading.warnings)

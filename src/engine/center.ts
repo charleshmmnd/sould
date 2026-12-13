@@ -25,7 +25,10 @@ export type Source<T> = ({ ok: true; at: string } & T) | { ok: false; at: string
 export interface CenterNeed { kind: "approval" | "desk" | "obligation" | "waker" | "machine"; id?: string; text: string; since?: string; next: string }
 export interface CenterDeskRow { id: string; kind: string; title: string; status: string; author: string; to: string; rounds: number; replies: number; lastBy: string; turn: string; updated: string; obligation?: string }
 export interface CenterObligationRow { id: string; title: string; status: string; owner: string; askedBy: string; verifier: string; revision: number; updated: string; unverifiedSince: string; overdue: boolean; last?: { what: string; by: string; at: string; evidence: string }; review?: string }
-export interface CenterAgentRow { agent: string; lastDeskWrite: string; openForIt: number; owes: number; toVerify: number; lastKeyCall: string }
+/** How long an outside agent may leave work it was told about unread before the owner is shown it. */
+export const SILENT_AFTER_MS = 10 * 60_000;
+
+export interface CenterAgentRow { agent: string; lastDeskWrite: string; openForIt: number; owes: number; toVerify: number; lastKeyCall: string; lastTold: string }
 
 export interface CenterSnapshot {
   at: string;
@@ -140,7 +143,7 @@ export async function centerSnapshot(store: CenterStore, opts: { detail?: boolea
   });
 
   const agents = await source(async () => {
-    const keyCalls = await rows<{ agent?: string; at?: unknown }>(`SELECT agent, at FROM key_access ORDER BY at DESC LIMIT 200`).catch(() => []);
+    const keyCalls = await rows<{ agent?: string; at?: unknown; tool?: string }>(`SELECT agent, tool, at FROM key_access ORDER BY at DESC LIMIT 400`).catch(() => []);
     const names = new Set<string>();
     for (const i of deskItems) { names.add(i.author); if (i.to) names.add(i.to); for (const r of i.replies) names.add(String(r.author ?? "")); }
     for (const o of owedAll) { names.add(o.owner); if (o.verifier) names.add(o.verifier); }
@@ -156,7 +159,9 @@ export async function centerSnapshot(store: CenterStore, opts: { detail?: boolea
         openForIt: deskItems.filter((i) => i.status !== "agreed" && i.status !== "needs_charles" && deskRow(i).turn === agent).length,
         owes: owedAll.filter((o) => o.owner === agent && o.status !== "claimed_done").length,
         toVerify: owedAll.filter((o) => o.status === "claimed_done" && o.verifier === agent).length,
-        lastKeyCall: iso(keyCalls.find((k) => k.agent === agent)?.at),
+        // A wake-up event sent TO the agent is on the same record; it is not something the agent did.
+        lastKeyCall: iso(keyCalls.find((k) => k.agent === agent && k.tool !== "event")?.at),
+        lastTold: iso(keyCalls.find((k) => k.agent === agent && k.tool === "event")?.at),
       };
     });
     return { rows: out };
@@ -213,6 +218,23 @@ export async function centerSnapshot(store: CenterStore, opts: { detail?: boolea
     const stranded = owedAll.filter((o) => o.status === "claimed_done" && !canNow(o));
     if (detail) for (const o of stranded) needs.push({ kind: "obligation", id: o.id, text: `"${cut(o.title, 160)}": claimed done, and ${o.verifier || "no verifier"} cannot read its review now (no current access key, or its privacy rules exclude it), so nobody can check it`, since: iso(o.updated_at), next: "Name a verifier that is connected, issue it a key, or check it yourself" });
     else if (stranded.length) needs.push({ kind: "obligation", text: `${stranded.length} ${stranded.length === 1 ? "claim has" : "claims have"} no reviewer that can reach the desk now`, next: "Unlock to read" });
+  }
+  // An outside agent that was sent a wake-up and has made no call since has not been woken,
+  // whatever its service answered. The gateway can only see that the event was accepted; this
+  // is the other half: nothing came back. Shown after ten minutes, so the owner need not guess.
+  if (desk.ok && agents.ok) {
+    for (const a of agents.rows) {
+      if (!a.lastTold) continue;
+      const unread = deskItems.filter((i) => {
+        const r = deskRow(i);
+        return r.turn === a.agent && i.status !== "agreed" && i.status !== "needs_charles" && i.status !== "closed" && r.updated && now - Date.parse(r.updated) >= SILENT_AFTER_MS && a.lastKeyCall < r.updated && a.lastTold >= r.updated.slice(0, 16);
+      });
+      if (!unread.length) continue;
+      const oldest = unread.map((i) => deskRow(i).updated).sort()[0]!;
+      const mins = Math.floor((now - Date.parse(oldest)) / 60_000);
+      if (detail) needs.push({ kind: "desk", id: unread[0]!.id, text: `${a.agent} was sent a wake-up for ${unread.length === 1 ? `"${cut(unread[0]!.title, 120)}"` : `${unread.length} desk items`} and has made no call since (${mins} minutes). Its service took the wake-up; the agent did not start`, since: oldest, next: `Nudge ${a.agent} yourself, and look at its side for why it did not start` });
+      else needs.push({ kind: "desk", text: `${a.agent} was sent a wake-up ${mins} minutes ago and has not started`, next: "Nudge it, or unlock to read" });
+    }
   }
   if (machine.ok) for (const w of machine.reading.warnings) needs.push({ kind: "machine", text: w, next: "Free space or stop a job before the next large write" });
 

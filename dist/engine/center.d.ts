@@ -63,6 +63,8 @@ export interface CenterObligationRow {
     };
     review?: string;
 }
+/** How long an outside agent may leave work it was told about unread before the owner is shown it. */
+export declare const SILENT_AFTER_MS: number;
 export interface CenterAgentRow {
     agent: string;
     lastDeskWrite: string;
@@ -70,6 +72,7 @@ export interface CenterAgentRow {
     owes: number;
     toVerify: number;
     lastKeyCall: string;
+    lastTold: string;
 }
 export interface CenterSnapshot {
     at: string;

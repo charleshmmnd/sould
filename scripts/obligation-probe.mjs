@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const at = (p) => import(join(root, "dist", p));
 const { SurrealStore } = await at("engine/surreal.js");
-const { deskRead, deskReply, deskFeed } = await at("engine/desk.js");
+const { deskRead, deskReply, deskFeed, deskPost } = await at("engine/desk.js");
 const O = await at("engine/obligations.js");
 const { centerSnapshot } = await at("engine/center.js");
 const { buildApp } = await at("gateway/index.js");
@@ -167,6 +167,17 @@ try {
   const noKey = await centerSnapshot(store, { detail: true, keyAgents: [] });
   check("a reviewer with past activity and a current key is eligible", !withKey.needs.some((n) => n.id === had.id));
   check("the same reviewer with past activity and NO current key: under Needs you at once", noKey.needs.some((n) => n.id === had.id && /cannot read its review now/.test(n.text)) && (await centerSnapshot(store, { keyAgents: [] })).needs.some((n) => /no reviewer/.test(n.text)));
+
+  // 9. Told and silent: a wake-up went out to an outside agent and it made no call afterwards.
+  const quiet = await deskPost(store, ME, { kind: "question", to: "astra", title: "told and silent", body: "Is anybody there? This one is for the wake-up check." });
+  await store.queryExec(`CREATE key_access CONTENT { key: 'astra-desk', agent: 'astra', tool: 'event', action: 'deliver', target: $t, outcome: 'allowed', at: time::now() }`, { t: quiet.id });
+  const soon = await centerSnapshot(store, { detail: true, now: Date.now() + 9 * 60000 });
+  const later = await centerSnapshot(store, { detail: true, now: Date.now() + 11 * 60000 });
+  check("a wake-up sent nine minutes ago is not yet a problem", !soon.needs.some((n) => /made no call since/.test(n.text)));
+  check("sent eleven minutes ago with no call since: under Needs you, by name, also without the owner's session", later.needs.some((n) => /astra was sent a wake-up/.test(n.text) && /told and silent|desk items/.test(n.text)) && (await centerSnapshot(store, { now: Date.now() + 11 * 60000 })).needs.some((n) => /astra was sent a wake-up 11 minutes ago and has not started/.test(n.text)));
+  await new Promise((r) => setTimeout(r, 1100));
+  await store.queryExec(`CREATE key_access CONTENT { key: 'astra-desk', agent: 'astra', tool: 'desk', action: 'read', target: $t, outcome: 'allowed', at: time::now() }`, { t: quiet.id });
+  check("once the agent makes a call of its own, it is no longer shown", !(await centerSnapshot(store, { detail: true, now: Date.now() + 11 * 60000 })).needs.some((n) => /made no call since/.test(n.text)));
 
   const gdir = join(dir, "gw"); mkdirSync(gdir);
   const stops = [];
