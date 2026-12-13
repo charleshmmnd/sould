@@ -25,6 +25,11 @@
  *     a lock: the unattended reply is checked again by the daemon at the moment it is sent.
  *     Work held longer than OVERDUE_MS is said so on the record.
  *   - Agreed, closed and owner-wait items start nothing.
+ *   - A deferral is an answer that leaves the request open. When the session replies that an
+ *     attended one is needed, the daemon stores that with the reply and the request stays on
+ *     the waiting list, even across a crash or restart.
+ *   - Two gateway processes cannot both start a session for one request: each try is
+ *     reserved with an exclusively created file first.
  *   - The record comes first: a line before a session starts, a line when it ends saying
  *     whether an answer now stands, and a line for everything left for an attended session.
  *   - The prompt is fixed text and one item id. Nothing another agent wrote is ever put in it.
@@ -87,6 +92,19 @@ export declare class Waker {
     private note;
     /** Put a request on the waiting list for an attended session, and say so on the record. */
     private leave;
+    /**
+     * Bring the waiting list in line with the desk. It grows by every request an unattended
+     * reply deferred (read from what the daemon stored with that reply, so it survives a crash
+     * between the reply and this file), and shrinks only when an attended session has written
+     * after the request or the item is done. True when the list changed.
+     */
+    private reconcile;
+    /**
+     * Reserve one try of one request for this process. The file is created exclusively, so of
+     * two gateways that see the same request in the same second, one starts a session and the
+     * other does not. False when somebody else holds it.
+     */
+    private claim;
     /** Is an attended session saying it is here? It touches the presence file while it watches. */
     attended(): boolean;
     /** What is left for an attended session, oldest first. */

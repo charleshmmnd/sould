@@ -21,6 +21,7 @@
  *
  * Nothing here sends, publishes, deploys or spends. The desk only records.
  */
+import { randomBytes } from "node:crypto";
 import { UNATTENDED_MARK } from "../shared/unattended.js";
 import { accessFor, mayRead } from "./access.js";
 export const DESK_KINDS = ["task", "review", "question", "note"];
@@ -163,7 +164,10 @@ export async function deskFeedLocal(store, agent) {
         id: i.id, kind: i.kind, title: i.title, author: i.author, to: i.to ?? "", status: i.status,
         replies: i.replies.length, lastReplyAuthor: i.replies.length ? String(i.replies[i.replies.length - 1].author ?? "") : "",
         replyAuthors: i.replies.map((r) => String(r.author ?? "")),
-        unattendedReplies: i.replies.map((r, n) => (String(r.body ?? "").startsWith(UNATTENDED_MARK) ? n + 1 : 0)).filter(Boolean),
+        // From what the daemon stored, never from the reply's text: a first line anyone can type proves nothing.
+        unattendedReplies: i.replies.map((r, n) => (r.unattended === true ? n + 1 : 0)).filter(Boolean),
+        deferred: i.replies.map((r, n) => ({ reply: n + 1, request: Number(r.request ?? -1), yes: r.unattended === true && r.needs_attended === true }))
+            .filter((d) => d.yes && Number.isInteger(d.request) && d.request >= 0).map(({ reply, request }) => ({ reply, request })),
     }));
 }
 /**
@@ -326,6 +330,40 @@ export async function deskReply(store, actor, args) {
     }
     await store.queryExec(`UPDATE ${id} SET replies += $reply, status = $status, rounds = $rounds, updated_at = time::now()`, { reply, status, rounds });
     return load(store, id);
+}
+/**
+ * The one write an unattended session can make: a reply to one numbered request, appended
+ * only if the thread is exactly as that session read it.
+ *
+ * The check and the append are one statement. The reply lands only while the item still has
+ * `revision` replies, is still open, and holds no unattended reply to the same request. So a
+ * session that read the thread before an attended answer, a close, an agreement, a hand to
+ * Charles, or another unattended answer loses: nothing of its is written. The reply judges
+ * nothing (verdict info), and the daemon stamps where it came from.
+ */
+export async function deskReplyUnattended(store, actor, args) {
+    const me = needActor(actor);
+    const id = needId(args.id);
+    const { request, revision } = args;
+    if (!Number.isInteger(request) || request < 0 || !Number.isInteger(revision) || revision < request)
+        throw new DeskError("not a request");
+    const said = whole(args.body, BODY_MAX - UNATTENDED_MARK.length - 1, "body");
+    if (said.length < 3)
+        throw new DeskError(`"body" is required`);
+    const reply = { author: me, verdict: "info", body: `${UNATTENDED_MARK}\n${said}`, at: new Date().toISOString(), unattended: true, request, reply_id: randomBytes(12).toString("hex") };
+    if (actor.model)
+        reply.author_model = actor.model;
+    if (args.needsAttended)
+        reply.needs_attended = true;
+    await store.queryExec(`UPDATE ${id} SET replies += $reply, updated_at = time::now()
+       WHERE array::len(replies) = $revision AND status IN ['open', 'claimed']
+         AND array::len(replies[WHERE unattended = true AND request = $request]) = 0`, { reply, revision, request });
+    const after = await load(store, id);
+    const mine = after.replies[revision];
+    if (!mine || mine.unattended !== true || mine.author !== me || mine.reply_id !== reply.reply_id || mine.request !== request) {
+        throw new DeskError(`not sent: ${id} changed after this session read it (it had ${revision} replies then, ${after.replies.length} now, status ${after.status}). Nothing was written.`);
+    }
+    return after;
 }
 /** Does closing this item take Charles's own decision? */
 export function deskNeedsOwner(item) {

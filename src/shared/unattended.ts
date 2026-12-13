@@ -12,12 +12,14 @@
  *   - One tool, the desk. No recall, no saving, no superseding, no approvals.
  *   - Two actions, read and reply, and only on the one item it was started for. No list, no
  *     other thread, no post, close, claim, attach or withdraw.
- *   - One reply. Its verdict is always "info": it judges nothing, so it cannot agree to a
- *     review, add a disputed round or send an item to Charles.
- *   - Every reply is marked, so the reader knows no person and no tool stood behind it.
- *   - Before the reply goes out the relay asks the daemon whether it is still wanted
- *     (wake.check): not if an attended session answered meanwhile, the item closed or went to
- *     Charles, or the stop file exists.
+ *   - One reply, written by the daemon's own unattended path (wake.reply), never by the desk
+ *     tool. It is stored as information: it cannot agree to a review, add a disputed round or
+ *     send an item to Charles. The daemon stamps it as unattended and marks its first line.
+ *   - The reply lands only if the thread is exactly as the session read it. The relay notes
+ *     the thread's length before each read and hands it to the daemon with the reply; the
+ *     daemon checks and appends in one statement (desk.ts, deskReplyUnattended).
+ *   - To say "an attended session is needed", the worker replies with any verdict other than
+ *     info. That is stored with the reply, and the request stays on the waiting list.
  */
 
 export const UNATTENDED_TOOLS: ReadonlySet<string> = new Set(["desk"]);
@@ -52,9 +54,15 @@ export function unattendedRefusal(tool: string, args: Record<string, unknown>, p
   return null;
 }
 
-/** The arguments as they are sent on: a reply is marked as unattended, once, and judges nothing. */
-export function unattendedArgs(args: Record<string, unknown>): Record<string, unknown> {
-  if (args.action !== "reply") return { action: args.action, id: args.id };
+/** What an unattended reply is reduced to before it goes to the daemon: its words, and whether it defers to an attended session. */
+export interface UnattendedReply { body: string; needsAttended: boolean }
+
+/**
+ * The worker has the ordinary desk tool, so it says "an attended session is needed" with the
+ * one field it has for a judgement: any verdict other than info. Nothing else it sends is kept.
+ */
+export function unattendedReply(args: Record<string, unknown>): UnattendedReply {
   const body = typeof args.body === "string" ? args.body : "";
-  return { action: "reply", id: args.id, verdict: "info", body: body.startsWith(UNATTENDED_MARK) ? body : `${UNATTENDED_MARK}\n${body}` };
+  const verdict = String(args.verdict ?? "info");
+  return { body: body.startsWith(UNATTENDED_MARK) ? body.slice(UNATTENDED_MARK.length).replace(/^\n/, "") : body, needsAttended: verdict !== "info" && verdict !== "" };
 }

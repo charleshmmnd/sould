@@ -34,7 +34,7 @@ import {
 import { IpcClient, IpcError } from "./ipc-client.js";
 import { ensureDaemon, resolveTransport } from "./daemon-spawn.js";
 import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
-import { isUnattended, unattendedPin, unattendedRefusal, unattendedArgs, UNATTENDED_TOOLS } from "../shared/unattended.js";
+import { isUnattended, unattendedPin, unattendedRefusal, unattendedReply, UNATTENDED_TOOLS } from "../shared/unattended.js";
 import { IpcErrorCode } from "../shared/ipc-types.js";
 import { log } from "../engine/log.js";
 import { resolveAgentIdentity } from "../shared/agent-identity.js";
@@ -92,6 +92,8 @@ const AGENT = resolveAgentIdentity();
 const UNATTENDED = isUnattended();
 const UNATTENDED_PIN = UNATTENDED ? unattendedPin() : null;
 let unattendedReplies = 0;
+/** How many replies the pinned item had just before this session last read it. -1 until it has read. */
+let unattendedRevision = -1;
 
 /** Decide what to do given a version-mismatch outcome from meta.requestSupersede.
  *  Pure function so the policy is testable without real socket setup. */
@@ -306,16 +308,23 @@ async function handleToolCall(
     const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true }) as { content: Array<{ type: "text"; text: string }> };
     const no = unattendedRefusal(toolName, args, UNATTENDED_PIN, unattendedReplies);
     if (no) return refuse(no);
-    args = unattendedArgs(args);
-    if (args.action === "reply") {
-      // Is the reply still wanted? Asked of the daemon now, not assumed from when the session started.
-      try {
-        const client = await getOrConnectIpc();
-        const ok = await client.call<{ ok?: boolean; error?: string }>("wake.check" as never, { agent: AGENT.agent, item: UNATTENDED_PIN!.item, request: UNATTENDED_PIN!.request }, 30_000);
-        if (!ok?.ok) return refuse(`Not sent: ${ok?.error ?? "the daemon did not confirm this reply is still wanted"}. Write nothing more on this item.`);
-      } catch (e) { return refuse(`Not sent: the check before replying failed (${(e as Error).message.slice(0, 120)}).`); }
-      unattendedReplies++; // counted before it is sent: a reply that may have landed is never sent twice
-    }
+    const pin = UNATTENDED_PIN!;
+    try {
+      const client = await getOrConnectIpc();
+      if (args.action === "read") {
+        // The thread's length is noted before the read. Anything that lands after this makes the reply lose.
+        const c = await client.call<{ ok?: boolean; error?: string; revision?: number }>("wake.check", { agent: AGENT.agent, item: pin.item, request: pin.request }, 30_000);
+        if (!c?.ok || typeof c.revision !== "number") return refuse(`Nothing to do: ${c?.error ?? "the daemon did not confirm this request still stands"}. Do not reply.`);
+        unattendedRevision = c.revision;
+        args = { action: "read", id: pin.item };
+      } else {
+        if (unattendedRevision < 0) return refuse("Read the item first (action read). A reply is taken only from a session that has read the thread.");
+        unattendedReplies++; // counted before it is sent: a reply that may have landed is never sent twice
+        const r = unattendedReply(args);
+        const out = await client.call<{ ok?: boolean; error?: string }>("wake.reply", { agent: AGENT.agent, model: AGENT.model, item: pin.item, request: pin.request, revision: unattendedRevision, body: r.body, needsAttended: r.needsAttended }, 60_000);
+        return out?.ok ? { content: [{ type: "text", text: `Reply recorded on ${pin.item}${r.needsAttended ? ", marked as needing an attended session" : ""}. This session is finished.` }] } : refuse(`Not sent: ${out?.error ?? "the daemon gave no answer"}. Write nothing more.`);
+      }
+    } catch (e) { return refuse(`Not done: ${(e as Error).message.slice(0, 160)}`); }
   }
   try {
     const client = await getOrConnectIpc();

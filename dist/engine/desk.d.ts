@@ -44,6 +44,14 @@ export interface DeskReply {
     body: string;
     evidence?: string;
     at: string;
+    /** Set by the daemon only, on a reply written by an unattended session (see gateway/wake.ts). Never taken from a caller's text. */
+    unattended?: boolean;
+    /** The request number the unattended reply answers: 0 for the item itself, otherwise a reply number. */
+    request?: number;
+    /** The unattended session said an attended one is needed. The request stays on the waiting list. */
+    needs_attended?: boolean;
+    /** A random id the daemon gives an unattended reply, so the writer can tell its own reply from another's written in the same instant. */
+    reply_id?: string;
 }
 export interface DeskItem {
     id: string;
@@ -93,6 +101,10 @@ export interface LocalFeedItem extends DeskFeedItem {
     to: string;
     replyAuthors: string[];
     unattendedReplies: number[];
+    deferred: Array<{
+        reply: number;
+        request: number;
+    }>;
 }
 /**
  * The desk as the waker needs it for an agent on this computer: every open item the agent
@@ -117,6 +129,23 @@ export declare function deskList(store: DeskStore, actor: DeskActor, args: Recor
 export declare function deskRead(store: DeskStore, args: Record<string, unknown>): Promise<DeskItem>;
 export declare function deskClaim(store: DeskStore, actor: DeskActor, args: Record<string, unknown>): Promise<DeskItem>;
 export declare function deskReply(store: DeskStore, actor: DeskActor, args: Record<string, unknown>): Promise<DeskItem>;
+/**
+ * The one write an unattended session can make: a reply to one numbered request, appended
+ * only if the thread is exactly as that session read it.
+ *
+ * The check and the append are one statement. The reply lands only while the item still has
+ * `revision` replies, is still open, and holds no unattended reply to the same request. So a
+ * session that read the thread before an attended answer, a close, an agreement, a hand to
+ * Charles, or another unattended answer loses: nothing of its is written. The reply judges
+ * nothing (verdict info), and the daemon stamps where it came from.
+ */
+export declare function deskReplyUnattended(store: DeskStore, actor: DeskActor, args: {
+    id: unknown;
+    body: unknown;
+    request: number;
+    revision: number;
+    needsAttended?: boolean;
+}): Promise<DeskItem>;
 /** Does closing this item take Charles's own decision? */
 export declare function deskNeedsOwner(item: DeskItem): boolean;
 export declare function deskClose(store: DeskStore, actor: DeskActor, args: Record<string, unknown>, opts?: {

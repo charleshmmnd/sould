@@ -65,7 +65,7 @@ import { handleImportMemories } from "../tools/import-memories.js";
 import { accessFor, RESTRICTED_AGENT_TOOLS, cleanScope, SCOPED_KEY_TOOLS } from "../engine/access.js";
 import { scopedCall, recordRefused, type AccessLogStore } from "../engine/access-log.js";
 import { keyEvents } from "../engine/key-events.js";
-import { deskFeedLocal, type DeskStore } from "../engine/desk.js";
+import { deskFeedLocal, deskReplyUnattended, DeskError, type DeskStore } from "../engine/desk.js";
 import { replyNotWanted } from "../engine/wake-check.js";
 import { sealWrite, sealRetire, sealList, SealedError, type SealedStore } from "../engine/sealed.js";
 import { handleResources } from "../tools/resources.js";
@@ -1169,9 +1169,29 @@ async function main(): Promise<void> {
       if (!agent || !/^desk_item:[A-Za-z0-9_]+$/.test(item) || !Number.isInteger(request) || request < 0) return { ok: false, error: "not a request" };
       const items = await deskFeedLocal(globalState.store as unknown as DeskStore, agent);
       const no = replyNotWanted(agent, items.find((i) => i.id === item), request);
-      return no ? { ok: false, error: no } : { ok: true };
+      return no ? { ok: false, error: no } : { ok: true, revision: items.find((i) => i.id === item)!.replies };
     } catch (err) {
       log.error("wake check call failed", { err });
+      return { ok: false, error: "failed" };
+    }
+  });
+  // The one write an unattended session can make. Checked and appended in one statement (deskReplyUnattended).
+  server.register("wake.reply", async (params: unknown) => {
+    try {
+      if (!globalState) throw new Error("the daemon is still starting");
+      const p = (params ?? {}) as Record<string, unknown>;
+      const agent = cleanIdentityToken(p.agent) || "";
+      const item = typeof p.item === "string" ? p.item : "";
+      const request = Number(p.request), revision = Number(p.revision);
+      if (!agent || !/^desk_item:[A-Za-z0-9_]+$/.test(item) || !Number.isInteger(request) || request < 0 || !Number.isInteger(revision)) return { ok: false, error: "not a request" };
+      const store = globalState.store as unknown as DeskStore;
+      const no = replyNotWanted(agent, (await deskFeedLocal(store, agent)).find((i) => i.id === item), request);
+      if (no) return { ok: false, error: no };
+      await deskReplyUnattended(store, { agent, model: cleanIdentityToken(p.model) || undefined }, { id: item, body: p.body, request, revision, needsAttended: p.needsAttended === true });
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof DeskError) return { ok: false, error: err.message };
+      log.error("wake reply call failed", { err });
       return { ok: false, error: "failed" };
     }
   });

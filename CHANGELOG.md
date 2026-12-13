@@ -4,6 +4,19 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Changed (the waker, still switched off by default; from Astra's second review of 0.16.0)
+- **An unattended reply is checked and written in one statement.** The session's relay notes how many replies the thread has before each read and hands that number to the daemon with the reply (`wake.reply`). The reply is appended only while the thread still has exactly that many replies, the item is still open, and no unattended reply to the same request exists. A session that read the thread before an attended answer, a newer request, a close, an agreement or another unattended answer writes nothing. In 0.16.0 the check and the write were two steps with a gap between them.
+- **Where a reply came from is stored by the daemon, not read from its first line.** An unattended reply carries `unattended`, the request number it answers and a random reply id. The no-loop rule and the waiting list use those fields. A reply that merely types the mark is an ordinary reply.
+- **A deferral is stored as one.** When the unattended session replies that an attended session is needed (it says so with any verdict other than info, which is not stored as a judgement), the daemon stores that with the reply and the request stays on the waiting list. The list is rebuilt from the desk, so it survives a crash or a lost file.
+- Two gateway processes cannot both start a session for one request: each try is reserved first with an exclusively created file.
+- The unattended session must read the item before it can reply.
+
+### Fixed
+- Found by the new probe: two unattended writers that wrote in the same millisecond were both told they had succeeded, because the write was verified by its timestamp. It is now verified by the reply id.
+
+### Added
+- `scripts/wake-probe.mjs` runs the write path and its races against a throwaway database: stale worker against an attended answer, a newer request, a close, an agreement and the stop file; two simultaneous writers; two pollers; a 36,000 character thread; a restart after the reply; the hourly ceiling.
+
 ## [0.16.0] - 2026-12-13
 
 ### Added
