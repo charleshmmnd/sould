@@ -13,6 +13,7 @@
 #   sh scripts/sould-gateway.sh --issue-key ID  make the access key the owner approved as ID
 #   sh scripts/sould-gateway.sh --revoke-key N  stop the access key named N, at once
 #   sh scripts/sould-gateway.sh --list-keys     show the access keys that exist
+#   sh scripts/sould-gateway.sh --key-log N     show the recorded calls made on the access key N
 set -eu
 CACHE="${SOULD_PLUGIN_CACHE:-$HOME/.claude/plugins/cache/sould-marketplace/sould}"
 VER="$(ls "$CACHE" 2>/dev/null | sort -V | tail -1)"

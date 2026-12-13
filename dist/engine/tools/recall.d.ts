@@ -39,7 +39,7 @@ export declare const RESTRICTED_SEARCH_DEPTH = 80;
 export declare function scopedRecall(store: {
     isAvailable(): boolean;
     queryFirst<T>(sql: string, bind?: Record<string, unknown>): Promise<T[]>;
-}, ids: string[]): Promise<{
+}, ids: string[], standingFor?: string): Promise<{
     content: {
         type: "text";
         text: string;

@@ -273,12 +273,14 @@ describe("the whole sign-in, over HTTP", () => {
     const before = calls.length;
     const refused = (await (await rpc(value, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "record_finding", arguments: { finding_type: "fact", text: "The key tried to write a memory." } } })).json()) as { result: { content: Array<{ text: string }> } };
     expect(refused.result.content[0]!.text).toContain("does not include");
-    expect(calls.length).toBe(before);
+    // The refused attempt reached the daemon only to be recorded, never as a tool call.
+    expect(calls.slice(before).map((c) => c.method)).toEqual(["key.refused"]);
+    const afterRefusal = calls.length;
     // revoked the way the command line does it: another object over the same folder
     expect(new GatewayAuth(dir).revokeKey("first-contact")).toBe(true);
     expect((await rpc(value, { jsonrpc: "2.0", id: 4, method: "tools/list" })).status).toBe(401);
     expect((await rpc(value, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "recall", arguments: { query: "x" } } })).status).toBe(401);
-    expect(calls.length).toBe(before);
+    expect(calls.length).toBe(afterRefusal);
   });
 
   it("the owner page is not served to a request that came through a proxy", async () => {

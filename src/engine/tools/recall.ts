@@ -13,6 +13,7 @@ import { stripStructuralTags } from "../sanitize.js";
 import type { VectorSearchResult } from "../surreal.js";
 import { deduplicateResults, reciprocalRankFusion, rerankResults, type ScoredResult } from "../graph-context.js";
 import { retrieveReflections } from "../reflection.js";
+import { deskShared, type DeskStore } from "../desk.js";
 
 /**
  * Formal names that alias rows in `texts` point at.
@@ -98,19 +99,26 @@ export const RESTRICTED_SEARCH_DEPTH = 80;
 export async function scopedRecall(
   store: { isAvailable(): boolean; queryFirst<T>(sql: string, bind?: Record<string, unknown>): Promise<T[]> },
   ids: string[],
+  standingFor?: string,
 ) {
   const none = { content: [{ type: "text" as const, text: "This access key reads no memories." }], details: null };
   if (!store.isAvailable()) return { content: [{ type: "text" as const, text: "Memory system unavailable." }], details: null };
-  const found: Array<{ id: string; text: string }> = [];
+  const found: Array<{ id: string; text: string; item?: string }> = [];
   for (const id of ids) {
     if (!/^memory:[A-Za-z0-9_]+$/.test(id)) continue;
     const rows = await store.queryFirst<{ id: unknown; text?: string; active?: boolean }>(`SELECT id, text, active FROM ${id}`);
     const r = rows[0];
     if (r && r.active !== false && typeof r.text === "string") found.push({ id, text: stripStructuralTags(r.text) });
   }
+  if (standingFor) {
+    // A standing key: also what is attached, right now, to open desk items addressed to its agent.
+    for (const s of await deskShared(store as unknown as DeskStore, standingFor)) {
+      if (!found.some((f) => f.id === s.id)) found.push({ id: s.id, text: stripStructuralTags(s.text), item: s.item });
+    }
+  }
   if (found.length === 0) return none;
   return {
-    content: [{ type: "text" as const, text: `This access key reads ${found.length} ${found.length === 1 ? "memory" : "memories"}:\n` + found.map((f) => `[${f.id}] ${f.text}`).join("\n") }],
+    content: [{ type: "text" as const, text: `This access key reads ${found.length} ${found.length === 1 ? "memory" : "memories"}:\n` + found.map((f) => `[${f.id}]${f.item ? ` (attached to ${f.item})` : ""} ${f.text}`).join("\n") }],
     details: { count: found.length, ids: found.map((f) => f.id) },
   };
 }
@@ -125,7 +133,7 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
       const { store, embeddings } = state;
       // 1.0 access keys: no search at all. The key names the memories it may read, and it is
       // handed those and nothing else, whatever it asks for.
-      if (session.scope) return scopedRecall(store, session.scope.memories);
+      if (session.scope) return scopedRecall(store, session.scope.memories, session.scope.standing === true ? session.agent : undefined);
       if (!embeddings.isAvailable() || !store.isAvailable()) {
         return { content: [{ type: "text" as const, text: "Memory system unavailable." }], details: null };
       }

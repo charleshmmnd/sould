@@ -79,6 +79,7 @@ export const IPC_METHODS = [
     "tool.privacy",
     "tool.ownerApproval",
     "owner.page",
+    "key.refused",
     "tool.updateSkill",
     // ── Claude Code hook handlers (mirror src/hook-handlers/*.ts) ──
     "hook.sessionStart",

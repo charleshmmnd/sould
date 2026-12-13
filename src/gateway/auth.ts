@@ -201,6 +201,8 @@ export class GatewayAuth {
     return raw && typeof raw === "object" ? raw : {};
   }
   keyFile(name: string): string { return join(this.dir, "keys", `${name}.token`); }
+  /** The same value as a ready "Authorization" header, for a relay that reads a header from a file. */
+  bearerFile(name: string): string { return join(this.dir, "keys", `${name}.bearer`); }
 
   /** Make a key. The value goes only into a file the owner's account can read; its hash is kept. */
   issueKey(name: string, agentRaw: string, scopeRaw: unknown, approval: string): string {
@@ -212,6 +214,7 @@ export class GatewayAuth {
     keys[sha(value)] = { name, agent, scope: cleanScope(scopeRaw ?? {})!, createdAt: Math.floor(this.now() / 1000), approval };
     mkdirSync(join(this.dir, "keys"), { recursive: true, mode: 0o700 });
     this.writePrivate(join("keys", `${name}.token`), value + "\n");
+    this.writePrivate(join("keys", `${name}.bearer`), `Bearer ${value}`);
     this.writePrivate("keys.json", JSON.stringify(keys));
     return this.keyFile(name);
   }
@@ -222,6 +225,7 @@ export class GatewayAuth {
     for (const [h] of hit) delete keys[h];
     if (hit.length) this.writePrivate("keys.json", JSON.stringify(keys));
     try { rmSync(this.keyFile(name), { force: true }); } catch { /* already gone */ }
+    try { rmSync(this.bearerFile(name), { force: true }); } catch { /* already gone */ }
     return hit.length > 0;
   }
   listKeys(): KeyRow[] { return Object.values(this.readKeys()); }
@@ -235,7 +239,7 @@ export class GatewayAuth {
     const key = this.keyFor(access);
     if (key) {
       // A key always carries a scope. A stored row without a usable one reads nothing.
-      return { token: access, clientId: `key:${key.name}`, scopes: ["memory"], expiresAt: Math.floor(this.now() / 1000) + 300, extra: { agent: key.agent, scope: cleanScope(key.scope ?? {})!, key: key.name } };
+      return { token: access, clientId: `key:${key.name}`, scopes: ["memory"], expiresAt: Math.floor(this.now() / 1000) + 300, extra: { agent: key.agent, scope: cleanScope({ ...(key.scope ?? {}), key: key.name })!, key: key.name } };
     }
     const row = this.tokens.get(sha(access));
     if (!row || row.kind !== "access" || row.expiresAt < this.now() / 1000 || !this.clients.has(row.clientId)) throw new Error("invalid access token");

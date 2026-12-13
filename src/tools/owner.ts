@@ -4,6 +4,7 @@
  * deciding takes the owner's passphrase and happens on the owner page.
  */
 
+import { readKeyAccess, keyAccessLine, type AccessLogStore } from "../engine/access-log.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { GlobalPluginState, SessionState } from "../engine/state.js";
@@ -113,6 +114,10 @@ export async function handleOwnerPage(state: GlobalPluginState, _session: Sessio
     if (op === "redeem") {
       const out = await approvalRedeem(store, "gateway", params.id, String(params.kind ?? "") as ApprovalKind);
       return { ok: true, approval: out.approval, content: out.content };
+    }
+    if (op === "key_log") {
+      const rows = await readKeyAccess(store as unknown as AccessLogStore, String(params.key ?? ""), 100);
+      return { ok: true, lines: rows.map(keyAccessLine) };
     }
     if (op === "grant_now") {
       // One step for the gateway's own "connect this app" page: the request and the owner's answer together.

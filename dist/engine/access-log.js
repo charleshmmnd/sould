@@ -1,0 +1,76 @@
+/**
+ * The access record for scoped keys (Sould 1.0).
+ *
+ * Every call made on an access key is written here before its answer goes out: which key,
+ * which agent, which tool and action, what it was aimed at, what it was handed, and whether
+ * it was allowed. If the record cannot be written, the answer is withheld. A read nobody can
+ * account for later is a read that should not have happened.
+ */
+import { SCOPED_KEY_TOOLS } from "./access.js";
+const short = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+/** Build the record for one call from what was asked and what came back. */
+export function keyAccessEntry(scope, agent, tool, args, result, refusedOutright = false) {
+    const details = (result && typeof result === "object" ? result.details : null);
+    const ids = Array.isArray(details?.ids) ? details.ids.filter((v) => typeof v === "string").slice(0, 60) : [];
+    return {
+        key: scope.key ?? "unnamed",
+        agent: agent || "unknown",
+        tool,
+        action: short(args.action, 20) || (tool === "recall" ? "recall" : ""),
+        target: short(args.id, 80),
+        outcome: refusedOutright || details?.access === "refused" ? "refused" : "allowed",
+        returned: ids,
+    };
+}
+export async function writeKeyAccess(store, entry) {
+    if (!store.isAvailable())
+        throw new Error("the memory database is not reachable");
+    const rows = await store.queryFirst(`CREATE key_access CONTENT $entry RETURN id`, { entry });
+    if (!rows[0])
+        throw new Error("the access record was not saved");
+}
+export async function readKeyAccess(store, key, limit = 50) {
+    const n = Math.max(1, Math.min(200, Math.floor(limit) || 50));
+    const named = /^[a-z0-9][a-z0-9-]{2,39}$/.test(key);
+    return store.queryFirst(`SELECT key, agent, tool, action, target, outcome, returned, at FROM key_access ${named ? "WHERE key = $key " : ""}ORDER BY at DESC LIMIT ${n}`, named ? { key } : {});
+}
+export function keyAccessLine(e) {
+    const at = e.at instanceof Date ? e.at.toISOString() : String(e.at ?? "").replace(/^d'|'$/g, "");
+    return `${at.slice(0, 19).replace("T", " ")} UTC  ${e.key}  ${e.agent}  ${e.tool}${e.action && e.action !== e.tool ? " " + e.action : ""}${e.target ? " " + e.target : ""}  ${e.outcome}${e.returned?.length ? "  handed: " + e.returned.join(", ") : ""}`;
+}
+/**
+ * A call the gateway turned away before any tool ran (a tool the key does not have). It is
+ * written to the record all the same: what a key tried is part of what it did.
+ */
+export async function recordRefused(store, scope, agent, tool, args) {
+    await writeKeyAccess(store, keyAccessEntry(scope, agent, short(tool, 40) || "unknown", args, null, true));
+}
+/** What goes back in place of an answer whose record could not be written. */
+export const UNRECORDED = "This access key's call could not be recorded, so nothing was returned. Try again shortly.";
+/**
+ * One call on an access key, start to finish: a tool outside the key's two is refused without
+ * running, the call is written to the access record, and only then does the answer go out.
+ * If the record cannot be written, the answer is withheld.
+ */
+export async function scopedCall(store, scope, agent, tool, args, run, onError = () => { }) {
+    const outside = !SCOPED_KEY_TOOLS.has(tool);
+    let out = { content: [{ type: "text", text: `This access key does not include the ${tool} tool. It can use: ${[...SCOPED_KEY_TOOLS].join(", ")}.` }] };
+    if (!outside) {
+        try {
+            out = await run();
+        }
+        catch (err) {
+            onError("toolCall failed", err);
+            out = { content: [{ type: "text", text: `Tool ${tool} failed: ${err instanceof Error ? err.message : String(err)}` }], details: { access: "refused" } };
+        }
+    }
+    try {
+        await writeKeyAccess(store, keyAccessEntry(scope, agent, tool, args, out, outside));
+    }
+    catch (err) {
+        onError("key access not recorded", err);
+        return { content: [{ type: "text", text: UNRECORDED }] };
+    }
+    // The answer that goes out is the text alone. What was noted for the record stays here.
+    return { content: out.content };
+}

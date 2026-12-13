@@ -13,9 +13,15 @@
  *   - An item that waits for Charles is closed only with an approval he granted himself
  *     (src/engine/owner.ts). His words typed in by an agent are a note, not a decision.
  *   - A task has one owner at a time, and says who.
+ *   - A memory is shared with the other side only by attaching it to an item addressed to
+ *     that side. The sender can attach only what it may read itself, and only what the
+ *     recipient's privacy rules allow. Withdrawing the attachment, closing the item, changing
+ *     the memory's class or forgetting the memory each end the sharing at once, because the
+ *     check is made again on every read.
  *
  * Nothing here sends, publishes, deploys or spends. The desk only records.
  */
+import { accessFor, mayRead } from "./access.js";
 export const DESK_KINDS = ["task", "review", "question", "note"];
 export const DESK_VERDICTS = ["agree", "disagree", "changes", "info"];
 /** Disputed rounds allowed on a review before it stops and waits for Charles. */
@@ -25,6 +31,11 @@ const BODY_MAX = 6000;
 const EVIDENCE_MAX = 2000;
 const LIST_MAX = 30;
 const ID_RE = /^desk_item:[a-zA-Z0-9_]+$/;
+const MEMORY_RE = /^memory:[a-zA-Z0-9_]+$/;
+/** Memories one desk item may carry. */
+export const ATTACH_MAX = 10;
+/** Memories a standing key is handed in one recall. */
+export const SHARED_MAX = 40;
 export class DeskError extends Error {
 }
 function text(v, max) {
@@ -49,7 +60,100 @@ function normalize(row) {
         id: String(row.id ?? ""),
         rounds: Number(row.rounds ?? 0),
         replies: Array.isArray(row.replies) ? row.replies : [],
+        attached: Array.isArray(row.attached) ? row.attached.filter((v) => typeof v === "string" && MEMORY_RE.test(v)) : [],
     };
+}
+async function memoryRow(store, id) {
+    if (!MEMORY_RE.test(id))
+        return undefined;
+    const rows = await store.queryFirst(`SELECT id, text, active, privacy, author FROM ${id}`);
+    const r = rows[0];
+    return r && r.active !== false && typeof r.text === "string" ? r : undefined;
+}
+/** May this sender hand this memory to this recipient? Says why not, or "" when it may. */
+function whyNotShare(row, id, sender, to) {
+    if (!row)
+        return `${id} does not exist or has been forgotten`;
+    // The sender cannot pass on what it could not read itself (its own writing excepted).
+    if (row.author !== sender && !mayRead(accessFor(sender), row.privacy))
+        return `${id} is not ${sender}'s to share`;
+    // The recipient's privacy rules stand. An attachment is not a way around them.
+    if (!mayRead(accessFor(to), row.privacy))
+        return `${id} is classed "${row.privacy || "not classified"}", which ${to} may not read. Classify it first (privacy tool) if it should be shared`;
+    return "";
+}
+function attachList(raw) {
+    if (raw === undefined || raw === null)
+        return [];
+    const list = Array.isArray(raw) ? raw : [raw];
+    const ids = list.map((v) => (typeof v === "string" ? v.trim() : ""));
+    if (ids.some((v) => !MEMORY_RE.test(v)))
+        throw new DeskError(`"attach" takes memory ids such as memory:abc123`);
+    return [...new Set(ids)];
+}
+async function checkShare(store, ids, sender, to) {
+    if (ids.length === 0)
+        return;
+    if (!to)
+        throw new DeskError(`a memory can be attached only to an item addressed to one agent ("to")`);
+    for (const id of ids) {
+        const why = whyNotShare(await memoryRow(store, id), id, sender, to);
+        if (why)
+            throw new DeskError(`not attached: ${why}`);
+    }
+}
+/** Attach memories to an item, or take them back. Only the item's author can. */
+export async function deskAttach(store, actor, args, withdraw = false) {
+    const me = needActor(actor);
+    const item = await load(store, needId(args.id));
+    if (item.author !== me)
+        throw new DeskError(`only ${item.author}, who wrote ${item.id}, can ${withdraw ? "withdraw" : "attach"} memories on it`);
+    const ids = attachList(args.attach ?? args.memory);
+    if (ids.length === 0)
+        throw new DeskError(`say which memory: "attach": ["memory:abc123"]`);
+    const now = item.attached ?? [];
+    let next;
+    if (withdraw)
+        next = now.filter((m) => !ids.includes(m));
+    else {
+        if (item.status === "closed")
+            throw new DeskError(`${item.id} is closed`);
+        await checkShare(store, ids, me, item.to);
+        next = [...new Set([...now, ...ids])];
+        if (next.length > ATTACH_MAX)
+            throw new DeskError(`an item carries at most ${ATTACH_MAX} memories`);
+    }
+    const rows = await store.queryFirst(`UPDATE ${item.id} SET attached = $next, updated_at = time::now() RETURN AFTER`, { next });
+    if (!rows[0])
+        throw new DeskError("the desk item was not updated");
+    return normalize(rows[0]);
+}
+/**
+ * What a standing key may read for its agent right now: memories attached to items addressed
+ * to that agent that are not closed. Every condition is checked again on each call, so a
+ * withdrawn attachment, a closed item, a forgotten memory or a changed privacy class each
+ * stop the sharing with the very next read.
+ */
+export async function deskShared(store, agent) {
+    if (!agent || agent === "unknown")
+        return [];
+    const rows = await store.queryFirst(`SELECT * FROM desk_item WHERE to = $agent AND status != 'closed' ORDER BY updated_at DESC LIMIT ${LIST_MAX}`, { agent });
+    const out = [];
+    const seen = new Set();
+    for (const item of rows.map(normalize)) {
+        if (item.to !== agent || item.status === "closed")
+            continue;
+        for (const id of item.attached ?? []) {
+            if (seen.has(id) || out.length >= SHARED_MAX)
+                continue;
+            const row = await memoryRow(store, id);
+            if (whyNotShare(row, id, item.author, agent))
+                continue;
+            seen.add(id);
+            out.push({ id, text: row.text, item: item.id });
+        }
+    }
+    return out;
 }
 async function load(store, id) {
     const rows = await store.queryFirst(`SELECT * FROM ${id}`);
@@ -80,6 +184,12 @@ export async function deskPost(store, actor, args) {
     const project = text(args.project, 80);
     if (project)
         record.project = project;
+    const attach = attachList(args.attach);
+    if (attach.length > ATTACH_MAX)
+        throw new DeskError(`an item carries at most ${ATTACH_MAX} memories`);
+    await checkShare(store, attach, author, to || undefined);
+    if (attach.length)
+        record.attached = attach;
     const rows = await store.queryFirst(`CREATE desk_item CONTENT $record RETURN AFTER`, { record });
     if (!rows[0])
         throw new DeskError("the desk item was not saved");
@@ -100,6 +210,11 @@ export async function deskList(store, actor, args) {
         // What is waiting on me: addressed to me or to anyone, not written by me, or owned by me.
         where.push("((author != $me AND (to IS NONE OR to = $me)) OR owner = $me)");
         bind.me = needActor(actor);
+    }
+    if (typeof args.addressed_to === "string" && args.addressed_to) {
+        // A standing access key: only items addressed to its agent by name.
+        where.push("to = $addressed");
+        bind.addressed = args.addressed_to;
     }
     if (typeof args.restricted_to === "string" && args.restricted_to) {
         // An agent without full access: only items left for it by name, or written by it.
@@ -237,6 +352,8 @@ export function deskFull(item) {
     const out = [deskLine(item), "", item.body];
     if (item.evidence)
         out.push("", `Evidence from ${item.author}: ${item.evidence}`);
+    if (item.attached?.length)
+        out.push("", `Memories ${item.author} attached for ${item.to ?? "the reader"} (read them with recall): ${item.attached.join(", ")}`);
     for (const [i, r] of item.replies.entries()) {
         out.push("", `Reply ${i + 1}, ${who(r.author, r.author_model)}, ${r.verdict}${r.at ? ", " + when(r.at) : ""}:`, r.body);
         if (r.evidence)

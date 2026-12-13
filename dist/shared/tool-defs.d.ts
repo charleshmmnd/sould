@@ -549,8 +549,15 @@ export declare const MCP_TOOLS: readonly [{
         readonly properties: {
             readonly action: {
                 readonly type: "string";
-                readonly enum: readonly ["post", "list", "read", "claim", "reply", "close"];
-                readonly description: "post = leave an item; list = see the desk; read = one item with its replies; claim = take a task; reply = answer with a verdict; close = finish it";
+                readonly enum: readonly ["post", "list", "read", "attach", "withdraw", "claim", "reply", "close"];
+                readonly description: "post = leave an item; list = see the desk; read = one item with its replies; attach = share memories with the agent an item of yours is addressed to; withdraw = take that sharing back; claim = take a task; reply = answer with a verdict; close = finish it";
+            };
+            readonly attach: {
+                readonly type: "array";
+                readonly items: {
+                    readonly type: "string";
+                };
+                readonly description: "For post, attach and withdraw. Memory ids to share with the agent the item is addressed to. Only what you may read yourself and what that agent's privacy rules allow. The sharing ends when you withdraw it or the item closes";
             };
             readonly kind: {
                 readonly type: "string";
@@ -639,6 +646,10 @@ export declare const MCP_TOOLS: readonly [{
                     readonly type: "string";
                 };
                 readonly description: "For issue_key: the memory ids the key may read";
+            };
+            readonly standing: {
+                readonly type: "boolean";
+                readonly description: "For issue_key: true for a standing key, which can also list, read and reply on desk items addressed to its agent and read the memories attached to them";
             };
             readonly desk: {
                 readonly type: "array";

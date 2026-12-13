@@ -107,7 +107,7 @@ describe("the key at the gateway", () => {
     const auth = new GatewayAuth(join(dir, "gw"));
     auth.issueKey("first", "astra", scope, "owner_approval:a1");
     const other = new GatewayAuth(join(dir, "gw"));
-    expect(other.verify(value(auth, "first")).extra).toEqual({ agent: "astra", scope, key: "first" });
+    expect(other.verify(value(auth, "first")).extra).toEqual({ agent: "astra", scope: { ...scope, key: "first" }, key: "first" });
   });
   it("revoked by another process, it stops working at once", () => {
     const running = new GatewayAuth(join(dir, "gw"));
@@ -139,7 +139,7 @@ describe("the key at the gateway", () => {
     const keys = JSON.parse(readFileSync(file, "utf8")) as Record<string, { scope?: unknown }>;
     for (const k of Object.values(keys)) delete k.scope;
     writeFileSync(file, JSON.stringify(keys));
-    expect(auth.verify(v).extra).toEqual({ agent: "astra", scope: { memories: [], desk: [] }, key: "first" });
+    expect(auth.verify(v).extra).toEqual({ agent: "astra", scope: { memories: [], desk: [], key: "first" }, key: "first" });
   });
   it("the off switch for everything takes the keys too", () => {
     const auth = new GatewayAuth(join(dir, "gw"));
@@ -156,7 +156,9 @@ describe("the key at the gateway", () => {
     for (const tool of ["record_finding", "supersede", "import_memories", "owner_approval"]) {
       expect((await forwardToolCall(call, "astra", "s1", tool, {}, scope)).content[0]!.text).toContain("does not include");
     }
-    expect(sent).toHaveLength(1);
+    // Nothing but the one recall ran. Each refused attempt went to the daemon only to be recorded.
+    expect(sent.filter((s) => s.method !== "key.refused")).toHaveLength(1);
+    expect(sent.filter((s) => s.method === "key.refused").map((s) => s.params.tool)).toEqual(["record_finding", "supersede", "import_memories", "owner_approval"]);
     expect(gatewayTools(true).map((t) => t.name).sort()).toEqual(["desk", "recall"]);
   });
 });

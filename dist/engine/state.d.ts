@@ -1,3 +1,4 @@
+import type { KeyScope } from "./access.js";
 import type { MemoryConfig } from "./config.js";
 import type { SurrealStore } from "./surreal.js";
 import type { EmbeddingService } from "./embeddings.js";
@@ -12,10 +13,7 @@ export declare class SessionState {
     agent: string;
     agentModel: string;
     /** 1.0 access keys: set when this call came in on a scoped key. Reads are limited to it. */
-    scope: {
-        memories: string[];
-        desk: string[];
-    } | undefined;
+    scope: KeyScope | undefined;
     lastUserTurnId: string;
     lastAssistantTurnId: string;
     lastUserText: string;

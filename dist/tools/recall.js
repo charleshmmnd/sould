@@ -10,5 +10,6 @@ export async function handleRecall(state, session, args) {
         scope: args.scope,
         limit: args.limit,
     });
-    return { content: result.content };
+    // On an access key the ids handed over go back too, for the access record (the daemon strips them from the answer).
+    return session.scope ? { content: result.content, details: result.details } : { content: result.content };
 }

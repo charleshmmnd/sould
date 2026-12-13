@@ -4,6 +4,16 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Added
+- **Standing access keys.** An `issue_key` request can ask for `standing: true`. Such a key can list, read and reply on any desk item addressed to its agent, now or later, and read the memories attached to those items. The owner page says so in plain words before he approves it. It still has two tools, `recall` and `desk`, and cannot post or close desk items, ask for approvals, or save, change or replace a memory.
+- **Memories are shared by attaching them to a desk item.** `desk` takes `attach` on post, and the new actions `attach` and `withdraw`. Only the item's author can attach or withdraw. The sender can attach only what it may read itself (or wrote), and only what the recipient's privacy rules allow, so an unclassified memory cannot be attached for an outside agent. The check is made again on every read: a withdrawn attachment, a closed item, a forgotten memory or a changed privacy class each end the sharing with the next call.
+- **Every call on an access key is recorded.** The new `key_access` table holds the key, the agent, the tool and action, what it was aimed at, what was handed over, and whether it was allowed or refused, including calls on tools the key does not have. The record is written before the answer goes out; if it cannot be written, the answer is withheld. `sh scripts/sould-gateway.sh --key-log NAME` reads it. The table is in the JSONL backup and restore.
+- Issuing a key also writes `NAME.bearer`, the same value as a ready `Authorization` header, for a relay that reads a header from a file (OpenAI's tunnel-client). Revoking removes both files.
+- `scripts/standing-key-probe.mjs` runs the real desk, recall, access record and gateway code over HTTP with a real key against a throwaway database.
+
+### Changed
+- A tool an access key does not have is still refused at the gateway without running, and the attempt now goes on the access record.
+
 ## [0.13.1] - 2026-12-12
 
 ### Added

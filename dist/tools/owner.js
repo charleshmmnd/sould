@@ -3,6 +3,7 @@
  * The rules live in src/engine/owner.ts. An agent can ask, look and list here. It cannot decide:
  * deciding takes the owner's passphrase and happens on the owner page.
  */
+import { readKeyAccess, keyAccessLine } from "../engine/access-log.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { accessFor } from "../engine/access.js";
@@ -110,6 +111,10 @@ export async function handleOwnerPage(state, _session, params) {
         if (op === "redeem") {
             const out = await approvalRedeem(store, "gateway", params.id, String(params.kind ?? ""));
             return { ok: true, approval: out.approval, content: out.content };
+        }
+        if (op === "key_log") {
+            const rows = await readKeyAccess(store, String(params.key ?? ""), 100);
+            return { ok: true, lines: rows.map(keyAccessLine) };
         }
         if (op === "grant_now") {
             // One step for the gateway's own "connect this app" page: the request and the owner's answer together.

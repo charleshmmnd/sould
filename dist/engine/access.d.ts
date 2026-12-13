@@ -47,6 +47,13 @@ export declare function mayRead(access: AgentAccess, privacy: string | undefined
 export interface KeyScope {
     memories: string[];
     desk: string[];
+    /**
+     * A standing key: besides what is named above, it may list, read and reply on desk items
+     * addressed to its agent, and read the memories attached to those items (see deskShared).
+     */
+    standing?: boolean;
+    /** The key's name, carried so every call on it can be written to the access record. */
+    key?: string;
 }
 export declare const KEY_SCOPE_MAX = 20;
 /**

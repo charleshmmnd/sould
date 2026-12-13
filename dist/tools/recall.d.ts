@@ -8,4 +8,5 @@ export declare function handleRecall(state: GlobalPluginState, session: SessionS
         type: "text";
         text: string;
     }>;
+    details?: unknown;
 }>;

@@ -87,12 +87,16 @@ export async function forwardToolCall(call: DaemonCall, agentRaw: unknown, sessi
   const agent = remoteAgentName(agentRaw);
   if (!agent) return text("This sign-in carries no usable agent name. Ask the owner to approve the app again.");
   const method = MCP_TO_IPC_METHOD[name];
-  if (!RESTRICTED_AGENT_TOOLS.has(name) || !method) return text(`The ${name} tool is not offered through the gateway.`);
   if (scope) {
     // A call on an access key: two tools, and the daemon holds every read to the key's scope.
-    if (!SCOPED_KEY_TOOLS.has(name)) return text(`This access key does not include the ${name} tool.`);
+    // Anything else is refused here without running, and the attempt goes on the access record.
+    if (!SCOPED_KEY_TOOLS.has(name) || !method) {
+      try { await (call as unknown as (m: string, p: Record<string, unknown>) => Promise<unknown>)("key.refused", { agent, scope, tool: name, args: { action: args.action, id: args.id } }); } catch { /* the refusal stands either way */ }
+      return text(`This access key does not include the ${name} tool.`);
+    }
     return call(method, { sessionId, agent, model: "", args, scope });
   }
+  if (!RESTRICTED_AGENT_TOOLS.has(name) || !method) return text(`The ${name} tool is not offered through the gateway.`);
   return call(method, { sessionId, agent, model: "", args });
 }
 
@@ -220,7 +224,7 @@ export function buildApp(opts: GatewayOpts) {
       const server = new Server({ name: "sould", version: GATEWAY_VERSION }, { capabilities: { tools: {} } });
       // A key's presence decides the scope: a key with a damaged scope still counts as scoped.
       const keyName = req.auth?.extra?.key;
-      const scope = keyName ? (req.auth?.extra?.scope ?? { memories: [], desk: [] }) : undefined;
+      const scope = keyName ? { ...(req.auth?.extra?.scope ?? { memories: [], desk: [] }), key: keyName } : undefined;
       const who = keyName ? `${agent}#key-${keyName}` : agent;
       server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gatewayTools(Boolean(scope)) as never }));
       server.setRequestHandler(CallToolRequestSchema, async (r) => {
@@ -265,7 +269,7 @@ async function main(): Promise<void> {
   const flag = (name: string) => { const i = process.argv.indexOf(name); return i >= 0 ? (process.argv[i + 1] ?? "") : null; };
   if (process.argv.includes("--list-keys")) {
     const keys = auth.listKeys();
-    console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}, approved as ${k.approval}`).join("\n") : "No access keys.");
+    console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}${k.scope?.standing === true ? `, standing (desk items addressed to ${k.agent} and what is attached to them)` : ""}, approved as ${k.approval}`).join("\n") : "No access keys.");
     return;
   }
   const revokeName = flag("--revoke-key");
@@ -287,10 +291,17 @@ async function main(): Promise<void> {
   const issueId = flag("--issue-key");
   if (issueId !== null) {
     // The approval is spent in the daemon, which hands back exactly what the owner approved.
-    const out = await ipc.call("owner.page", { sessionId: "gateway-keys", args: { op: "redeem", id: issueId, kind: "issue_key" } }, 60_000) as { ok?: boolean; error?: string; content?: { name: string; agent: string; memories: string[]; desk: string[] } };
+    const out = await ipc.call("owner.page", { sessionId: "gateway-keys", args: { op: "redeem", id: issueId, kind: "issue_key" } }, 60_000) as { ok?: boolean; error?: string; content?: { name: string; agent: string; memories: string[]; desk: string[]; standing?: boolean } };
     if (!out?.ok || !out.content) { console.error(`[gateway] no key issued: ${out?.error ?? "the daemon gave no answer"}`); process.exitCode = 1; await ipc.close?.(); return; }
-    const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk }, issueId);
+    const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk, standing: out.content.standing === true }, issueId);
     console.error(`[gateway] access key ${out.content.name} issued for the agent ${out.content.agent}. Its value is in ${file} (not shown here).`);
+    await ipc.close?.();
+    return;
+  }
+  const logName = flag("--key-log");
+  if (logName !== null) {
+    const out = await ipc.call("owner.page", { sessionId: "gateway-keys", args: { op: "key_log", key: logName } }, 60_000) as { ok?: boolean; error?: string; lines?: string[] };
+    console.error(out?.ok ? (out.lines?.length ? out.lines.join("\n") : "No calls recorded for that key.") : `[gateway] ${out?.error ?? "the daemon gave no answer"}`);
     await ipc.close?.();
     return;
   }

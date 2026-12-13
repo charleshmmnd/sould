@@ -84,7 +84,13 @@ export function cleanScope(raw) {
     if (raw === undefined)
         return undefined;
     const o = (raw && typeof raw === "object" ? raw : {});
-    return { memories: idList(o.memories, MEMORY_ID), desk: idList(o.desk, DESK_ID) };
+    const scope = { memories: idList(o.memories, MEMORY_ID), desk: idList(o.desk, DESK_ID) };
+    // Only the exact value true widens a key. Anything else leaves it at the named ids.
+    if (o.standing === true)
+        scope.standing = true;
+    if (typeof o.key === "string" && /^[a-z0-9][a-z0-9-]{2,39}$/.test(o.key))
+        scope.key = o.key;
+    return scope;
 }
 /** The tools a scoped key may call. */
 export const SCOPED_KEY_TOOLS = new Set(["recall", "desk"]);

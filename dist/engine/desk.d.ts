@@ -13,6 +13,11 @@
  *   - An item that waits for Charles is closed only with an approval he granted himself
  *     (src/engine/owner.ts). His words typed in by an agent are a note, not a decision.
  *   - A task has one owner at a time, and says who.
+ *   - A memory is shared with the other side only by attaching it to an item addressed to
+ *     that side. The sender can attach only what it may read itself, and only what the
+ *     recipient's privacy rules allow. Withdrawing the attachment, closing the item, changing
+ *     the memory's class or forgetting the memory each end the sharing at once, because the
+ *     check is made again on every read.
  *
  * Nothing here sends, publishes, deploys or spends. The desk only records.
  */
@@ -28,6 +33,10 @@ export type DeskVerdict = (typeof DESK_VERDICTS)[number];
 export type DeskStatus = "open" | "claimed" | "agreed" | "needs_charles" | "closed";
 /** Disputed rounds allowed on a review before it stops and waits for Charles. */
 export declare const DESK_MAX_ROUNDS = 3;
+/** Memories one desk item may carry. */
+export declare const ATTACH_MAX = 10;
+/** Memories a standing key is handed in one recall. */
+export declare const SHARED_MAX = 40;
 export interface DeskReply {
     author: string;
     author_model?: string;
@@ -52,6 +61,8 @@ export interface DeskItem {
     replies: DeskReply[];
     resolution?: string;
     charles_said?: string;
+    /** Memory ids the author shared with the agent this item is addressed to. */
+    attached?: string[];
     created_at?: unknown;
     updated_at?: unknown;
 }
@@ -61,6 +72,20 @@ export interface DeskActor {
 }
 export declare class DeskError extends Error {
 }
+/** Attach memories to an item, or take them back. Only the item's author can. */
+export declare function deskAttach(store: DeskStore, actor: DeskActor, args: Record<string, unknown>, withdraw?: boolean): Promise<DeskItem>;
+export interface SharedMemory {
+    id: string;
+    text: string;
+    item: string;
+}
+/**
+ * What a standing key may read for its agent right now: memories attached to items addressed
+ * to that agent that are not closed. Every condition is checked again on each call, so a
+ * withdrawn attachment, a closed item, a forgotten memory or a changed privacy class each
+ * stop the sharing with the very next read.
+ */
+export declare function deskShared(store: DeskStore, agent: string): Promise<SharedMemory[]>;
 export declare function deskPost(store: DeskStore, actor: DeskActor, args: Record<string, unknown>): Promise<DeskItem>;
 export declare function deskList(store: DeskStore, actor: DeskActor, args: Record<string, unknown>): Promise<DeskItem[]>;
 export declare function deskRead(store: DeskStore, args: Record<string, unknown>): Promise<DeskItem>;

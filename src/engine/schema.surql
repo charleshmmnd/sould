@@ -227,6 +227,11 @@ DEFINE INDEX IF NOT EXISTS owner_approval_status ON owner_approval FIELDS status
 DEFINE TABLE IF NOT EXISTS owner_use SCHEMALESS;
 DEFINE FIELD IF NOT EXISTS used_at ON owner_use TYPE datetime DEFAULT time::now();
 
+-- 1.0: every call made on a scoped access key (src/engine/access-log.ts).
+DEFINE TABLE IF NOT EXISTS key_access SCHEMALESS;
+DEFINE FIELD IF NOT EXISTS at ON key_access TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS key_access_key ON key_access FIELDS key;
+
 -- Long-term memory (episodic → consolidated)
 DEFINE TABLE IF NOT EXISTS memory SCHEMALESS;
 DEFINE FIELD IF NOT EXISTS text ON memory TYPE string;

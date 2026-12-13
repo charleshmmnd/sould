@@ -8,6 +8,10 @@ type ToolResult = {
         type: "text";
         text: string;
     }>;
+    details?: {
+        access?: "refused";
+        ids?: string[];
+    };
 };
 export declare function handleDesk(state: GlobalPluginState, session: SessionState, args: Record<string, unknown>): Promise<ToolResult>;
 export {};

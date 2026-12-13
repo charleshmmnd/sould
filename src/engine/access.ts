@@ -90,7 +90,17 @@ export function mayRead(access: AgentAccess, privacy: string | undefined | null)
  * 1.0 access keys: a key the owner issued for one narrow job reads only the memories and desk
  * items named on it, whatever privacy class they carry, and nothing else at all.
  */
-export interface KeyScope { memories: string[]; desk: string[] }
+export interface KeyScope {
+  memories: string[];
+  desk: string[];
+  /**
+   * A standing key: besides what is named above, it may list, read and reply on desk items
+   * addressed to its agent, and read the memories attached to those items (see deskShared).
+   */
+  standing?: boolean;
+  /** The key's name, carried so every call on it can be written to the access record. */
+  key?: string;
+}
 export const KEY_SCOPE_MAX = 20;
 const MEMORY_ID = /^memory:[A-Za-z0-9_]+$/;
 const DESK_ID = /^desk_item:[A-Za-z0-9_]+$/;
@@ -107,7 +117,11 @@ function idList(raw: unknown, re: RegExp): string[] {
 export function cleanScope(raw: unknown): KeyScope | undefined {
   if (raw === undefined) return undefined;
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  return { memories: idList(o.memories, MEMORY_ID), desk: idList(o.desk, DESK_ID) };
+  const scope: KeyScope = { memories: idList(o.memories, MEMORY_ID), desk: idList(o.desk, DESK_ID) };
+  // Only the exact value true widens a key. Anything else leaves it at the named ids.
+  if (o.standing === true) scope.standing = true;
+  if (typeof o.key === "string" && /^[a-z0-9][a-z0-9-]{2,39}$/.test(o.key)) scope.key = o.key;
+  return scope;
 }
 
 /** The tools a scoped key may call. */

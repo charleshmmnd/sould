@@ -56,6 +56,7 @@ const NODE_TABLES = [
   "desk_item",
   "owner_approval",
   "owner_use",
+  "key_access",
 ];
 
 /** Edge tables (RELATION tables in schema.surql). */

@@ -301,7 +301,8 @@ export const MCP_TOOLS = [
         inputSchema: {
             type: "object",
             properties: {
-                action: { type: "string", enum: ["post", "list", "read", "claim", "reply", "close"], description: "post = leave an item; list = see the desk; read = one item with its replies; claim = take a task; reply = answer with a verdict; close = finish it" },
+                action: { type: "string", enum: ["post", "list", "read", "attach", "withdraw", "claim", "reply", "close"], description: "post = leave an item; list = see the desk; read = one item with its replies; attach = share memories with the agent an item of yours is addressed to; withdraw = take that sharing back; claim = take a task; reply = answer with a verdict; close = finish it" },
+                attach: { type: "array", items: { type: "string" }, description: "For post, attach and withdraw. Memory ids to share with the agent the item is addressed to. Only what you may read yourself and what that agent's privacy rules allow. The sharing ends when you withdraw it or the item closes" },
                 kind: { type: "string", enum: ["task", "review", "question", "note"], description: "For post. review = a claim you want the other agent to check independently" },
                 title: { type: "string", description: "For post. One short line" },
                 body: { type: "string", description: "For post and reply. For a review: the claim, and where the other agent can check it for itself. Do not include your own answer if you want an independent count." },
@@ -330,6 +331,7 @@ export const MCP_TOOLS = [
                 name: { type: "string", description: "For issue_key: a short name for the key" },
                 agent: { type: "string", description: "For issue_key: the agent name the key writes under, for example astra" },
                 memories: { type: "array", items: { type: "string" }, description: "For issue_key: the memory ids the key may read" },
+                standing: { type: "boolean", description: "For issue_key: true for a standing key, which can also list, read and reply on desk items addressed to its agent and read the memories attached to them" },
                 desk: { type: "array", items: { type: "string" }, description: "For issue_key: the desk item ids the key may list, read and reply on" },
                 text: { type: "string", description: "For confirm_memory: the exact memory text" },
                 old_text: { type: "string", description: "For replace_belief" },

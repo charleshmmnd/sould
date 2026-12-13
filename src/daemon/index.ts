@@ -63,6 +63,7 @@ import { handleRecordFinding } from "../tools/record-finding.js";
 import { handleDesk } from "../tools/desk.js";
 import { handleImportMemories } from "../tools/import-memories.js";
 import { accessFor, RESTRICTED_AGENT_TOOLS, cleanScope, SCOPED_KEY_TOOLS } from "../engine/access.js";
+import { scopedCall, recordRefused, type AccessLogStore } from "../engine/access-log.js";
 import { handleResources } from "../tools/resources.js";
 import { handlePrivacy } from "../tools/privacy.js";
 import { handleOwnerApproval, handleOwnerPage } from "../tools/owner.js";
@@ -1074,8 +1075,9 @@ async function main(): Promise<void> {
       // 1.0 access keys: a call that carries a scope is held to it, and gets two tools only.
       // Set on every call, so a session never keeps a scope (or the lack of one) from before.
       session.scope = cleanScope((env as { scope?: unknown } | undefined)?.scope);
-      if (session.scope && !SCOPED_KEY_TOOLS.has(handlerName)) {
-        return { content: [{ type: "text", text: `This access key does not include the ${handlerName} tool. It can use: ${[...SCOPED_KEY_TOOLS].join(", ")}.` }] };
+      if (session.scope) {
+        return scopedCall(globalState!.store as unknown as AccessLogStore, session.scope, session.agent, handlerName, args,
+          () => handler(globalState!, session, args), (msg, err) => log.error(msg, { name: handlerName, err }));
       }
       if (!accessFor(session.agent).all && !RESTRICTED_AGENT_TOOLS.has(handlerName)) {
         return { content: [{ type: "text", text: `The owner's access policy does not give ${session.agent} the ${handlerName} tool. Available: ${[...RESTRICTED_AGENT_TOOLS].join(", ")}.` }] };
@@ -1116,6 +1118,19 @@ async function main(): Promise<void> {
   server.register("tool.resources", wrapToolHandler(handleResources, "resources"));
   server.register("tool.privacy", wrapToolHandler(handlePrivacy, "privacy"));
   server.register("tool.ownerApproval", wrapToolHandler(handleOwnerApproval, "owner_approval"));
+  // A call on an access key that the gateway refused before any tool ran: recorded, nothing else.
+  server.register("key.refused", async (params: unknown) => {
+    const env = params as { agent?: unknown; scope?: unknown; tool?: unknown; args?: Record<string, unknown> } | undefined;
+    const scope = cleanScope(env?.scope ?? {})!;
+    try {
+      if (!globalState) throw new Error("the daemon is still starting");
+      await recordRefused(globalState.store as unknown as AccessLogStore, scope, cleanIdentityToken(env?.agent) || "unknown", String(env?.tool ?? ""), env?.args ?? {});
+      return { ok: true };
+    } catch (err) {
+      log.error("refused key call not recorded", { err });
+      return { ok: false };
+    }
+  });
   // The owner page's calls (from the gateway). Each one that reads or changes anything carries
   // the owner's passphrase and is checked in src/tools/owner.ts.
   server.register("owner.page", async (params: unknown) => {

@@ -6,15 +6,17 @@
 import type { GlobalPluginState, SessionState } from "../engine/state.js";
 import { accessFor } from "../engine/access.js";
 import {
-  DeskError, deskClaim, deskClose, deskFull, deskLine, deskList, deskPost, deskRead, deskReply,
+  DeskError, deskAttach, deskClaim, deskClose, deskFull, deskLine, deskList, deskPost, deskRead, deskReply,
   type DeskStore,
 } from "../engine/desk.js";
 
 import { ownerCheck } from "./owner.js";
 import { OwnerError } from "../engine/owner.js";
 
-type ToolResult = { content: Array<{ type: "text"; text: string }> };
+type ToolResult = { content: Array<{ type: "text"; text: string }>; details?: { access?: "refused"; ids?: string[] } };
 const say = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
+/** A refusal on an access key, marked so the access record shows it as one. */
+const refuse = (text: string): ToolResult => ({ content: [{ type: "text", text }], details: { access: "refused" } });
 
 export async function handleDesk(
   state: GlobalPluginState,
@@ -32,14 +34,24 @@ export async function handleDesk(
     // 1.0 access keys: only the desk items named on the key, and only to list, read and reply.
     if (session.scope) {
       const allowed = session.scope.desk;
+      const standing = session.scope.standing === true;
       if (action === "list") {
         const items = [];
         for (const id of allowed) { try { items.push(await deskRead(store, { id })); } catch (e) { if (!(e instanceof DeskError)) throw e; } }
-        return say(items.length ? [`${items.length} desk ${items.length === 1 ? "item" : "items"} on this access key:`, ...items.map(deskLine)].join("\n") : "This access key covers no desk items.");
+        if (standing) {
+          // A standing key also sees what is addressed to its agent by name. Never the rest.
+          const mine = await deskList(store, actor, { status: typeof args.status === "string" ? args.status : "", addressed_to: session.agent });
+          for (const item of mine) if (item.to === session.agent && !items.some((i) => i.id === item.id)) items.push(item);
+        }
+        return { ...say(items.length ? [`${items.length} desk ${items.length === 1 ? "item" : "items"} on this access key:`, ...items.map(deskLine)].join("\n") : "This access key covers no desk items."), details: { ids: items.map((i) => i.id) } };
       }
-      if (action !== "read" && action !== "reply") return say("Desk: this access key can only list, read and reply on the desk items named on it.");
+      if (action !== "read" && action !== "reply") return refuse(`Desk: this access key can only list, read and reply on ${standing ? `desk items addressed to ${session.agent}` : "the desk items named on it"}.`);
       const id = typeof args.id === "string" ? args.id.trim() : "";
-      if (!allowed.includes(id)) return say(`Desk: this access key does not cover ${id || "that item"}.`);
+      let covered = allowed.includes(id);
+      if (!covered && standing && /^desk_item:[a-zA-Z0-9_]+$/.test(id)) {
+        try { covered = (await deskRead(store, { id })).to === session.agent; } catch (e) { if (!(e instanceof DeskError)) throw e; }
+      }
+      if (!covered) return refuse(`Desk: this access key does not cover ${id || "that item"}.`);
     } else if (restricted) {
       if (action === "list") args = { ...args, mine: false, restricted_to: session.agent };
       else if (action !== "post") {
@@ -65,6 +77,10 @@ export async function handleDesk(
       }
       case "read":
         return say(deskFull(await deskRead(store, args)));
+      case "attach":
+        return say(`Attached.\n${deskFull(await deskAttach(store, actor, args))}`);
+      case "withdraw":
+        return say(`Withdrawn.\n${deskFull(await deskAttach(store, actor, args, true))}`);
       case "claim":
         return say(`Claimed.\n${deskLine(await deskClaim(store, actor, args))}`);
       case "reply": {
@@ -88,10 +104,10 @@ export async function handleDesk(
         return say(`Closed.\n${deskLine(await deskClose(store, actor, args, { ownerApproved }))}`);
       }
       default:
-        return say(`Unknown desk action "${action}". Use post, list, read, claim, reply or close.`);
+        return say(`Unknown desk action "${action}". Use post, list, read, attach, withdraw, claim, reply or close.`);
     }
   } catch (e) {
-    if (e instanceof DeskError) return say(`Desk: ${e.message}`);
+    if (e instanceof DeskError) return session.scope ? refuse(`Desk: ${e.message}`) : say(`Desk: ${e.message}`);
     if (e instanceof OwnerError) return say(`Desk: not closed. Owner approval: ${e.message}`);
     throw e;
   }

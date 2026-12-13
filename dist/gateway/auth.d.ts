@@ -115,6 +115,8 @@ export declare class GatewayAuth {
     };
     private readKeys;
     keyFile(name: string): string;
+    /** The same value as a ready "Authorization" header, for a relay that reads a header from a file. */
+    bearerFile(name: string): string;
     /** Make a key. The value goes only into a file the owner's account can read; its hash is kept. */
     issueKey(name: string, agentRaw: string, scopeRaw: unknown, approval: string): string;
     /** The off switch for one key. True if there was one. */
