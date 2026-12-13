@@ -22,6 +22,7 @@
  * Nothing here sends, publishes, deploys or spends. The desk only records.
  */
 
+import { UNATTENDED_MARK } from "../shared/unattended.js";
 import { accessFor, mayRead } from "./access.js";
 
 export interface DeskStore {
@@ -192,6 +193,26 @@ export async function deskFeed(store: DeskStore, agent: string): Promise<DeskFee
   return rows.map(normalize).filter((i) => i.to === agent && i.status !== "closed").map((i) => ({
     id: i.id, kind: i.kind, title: i.title, author: i.author, status: i.status,
     replies: i.replies.length, lastReplyAuthor: i.replies.length ? String(i.replies[i.replies.length - 1]!.author ?? "") : "",
+  }));
+}
+
+/** One open desk item as the waker sees it: who wrote each reply, and which replies an unattended session wrote. No text. */
+export interface LocalFeedItem extends DeskFeedItem { to: string; replyAuthors: string[]; unattendedReplies: number[] }
+
+/**
+ * The desk as the waker needs it for an agent on this computer: every open item the agent
+ * wrote or that is addressed to it. Ids, titles and who wrote each reply; no bodies. An
+ * access key never gets this (its feed is deskFeed, addressed items only).
+ */
+export async function deskFeedLocal(store: DeskStore, agent: string): Promise<LocalFeedItem[]> {
+  if (!agent || agent === "unknown") return [];
+  const rows = await store.queryFirst<Record<string, unknown>>(
+    `SELECT * FROM desk_item WHERE (to = $agent OR author = $agent) AND status != 'closed' ORDER BY updated_at DESC LIMIT ${LIST_MAX}`, { agent });
+  return rows.map(normalize).filter((i) => (i.to === agent || i.author === agent) && i.status !== "closed").map((i) => ({
+    id: i.id, kind: i.kind, title: i.title, author: i.author, to: i.to ?? "", status: i.status,
+    replies: i.replies.length, lastReplyAuthor: i.replies.length ? String(i.replies[i.replies.length - 1]!.author ?? "") : "",
+    replyAuthors: i.replies.map((r) => String(r.author ?? "")),
+    unattendedReplies: i.replies.map((r, n) => (String(r.body ?? "").startsWith(UNATTENDED_MARK) ? n + 1 : 0)).filter(Boolean),
   }));
 }
 

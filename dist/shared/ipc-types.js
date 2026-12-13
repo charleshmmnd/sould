@@ -82,6 +82,8 @@ export const IPC_METHODS = [
     "key.refused",
     "sealed.note",
     "key.events",
+    "wake.feed",
+    "wake.check",
     "tool.updateSkill",
     // ── Claude Code hook handlers (mirror src/hook-handlers/*.ts) ──
     "hook.sessionStart",

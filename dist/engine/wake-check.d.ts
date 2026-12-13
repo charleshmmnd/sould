@@ -1,0 +1,34 @@
+/**
+ * The waker's rules about the desk (Sould 1.0), kept apart from the code that starts sessions
+ * so the daemon and the gateway judge by the same words.
+ *
+ * A request is one thing another agent wrote that the local agent has not answered: a new
+ * item sent to it (request 0), or a reply numbered n. It is tracked by that number, never by
+ * "who wrote last", so a request that arrives while an answer to an earlier one is being
+ * written is not lost behind that answer.
+ */
+import type { LocalFeedItem } from "./desk.js";
+export interface PendingRequest {
+    eventId: string;
+    item: string;
+    request: number;
+    from: string;
+    kind: string;
+    title: string;
+    /** True when the local agent's newest reply on the item was written by an unattended session. */
+    afterUnattended: boolean;
+}
+/** The number of the local agent's newest reply on the item, 0 if it has not replied. */
+export declare function lastOwnReply(agent: string, i: LocalFeedItem): number;
+/**
+ * What is waiting on the local agent: per open item, the newest writing by somebody else that
+ * comes after the agent's own newest reply. Agreed, closed and owner-wait items give nothing.
+ */
+export declare function pendingRequests(agent: string, items: LocalFeedItem[]): PendingRequest[];
+/** Was the request answered by the local agent after it was made? Only a later reply counts, never an old one. */
+export declare function answeredAfter(agent: string, i: LocalFeedItem | undefined, request: number): boolean;
+/** Replies by others numbered above the request and below the local agent's answer: they came in while it was being written. */
+export declare function arrivedDuring(agent: string, i: LocalFeedItem | undefined, request: number): number[];
+export declare function stopFile(env?: NodeJS.ProcessEnv): string;
+/** Why an unattended reply to this request must not be sent now, or null when it may. Asked at the moment of replying. */
+export declare function replyNotWanted(agent: string, i: LocalFeedItem | undefined, request: number, stopped?: boolean): string | null;

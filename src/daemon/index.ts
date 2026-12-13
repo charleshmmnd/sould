@@ -65,7 +65,8 @@ import { handleImportMemories } from "../tools/import-memories.js";
 import { accessFor, RESTRICTED_AGENT_TOOLS, cleanScope, SCOPED_KEY_TOOLS } from "../engine/access.js";
 import { scopedCall, recordRefused, type AccessLogStore } from "../engine/access-log.js";
 import { keyEvents } from "../engine/key-events.js";
-import type { DeskStore } from "../engine/desk.js";
+import { deskFeedLocal, type DeskStore } from "../engine/desk.js";
+import { replyNotWanted } from "../engine/wake-check.js";
 import { sealWrite, sealRetire, sealList, SealedError, type SealedStore } from "../engine/sealed.js";
 import { handleResources } from "../tools/resources.js";
 import { handlePrivacy } from "../tools/privacy.js";
@@ -1141,6 +1142,36 @@ async function main(): Promise<void> {
       return await keyEvents(globalState.store as unknown as AccessLogStore & DeskStore, (params ?? {}) as Record<string, unknown>);
     } catch (err) {
       log.error("key events call failed", { err });
+      return { ok: false, error: "failed" };
+    }
+  });
+  // The waker's desk feed (from the gateway, for an agent on this computer): open items the
+  // agent wrote or was sent. Ids and who wrote last, no bodies.
+  server.register("wake.feed", async (params: unknown) => {
+    try {
+      if (!globalState) throw new Error("the daemon is still starting");
+      const agent = cleanIdentityToken((params as Record<string, unknown> | undefined)?.agent) || "";
+      if (!agent) return { ok: false, error: "no agent" };
+      return { ok: true, items: await deskFeedLocal(globalState.store as unknown as DeskStore, agent) };
+    } catch (err) {
+      log.error("wake feed call failed", { err });
+      return { ok: false, error: "failed" };
+    }
+  });
+  // Asked by an unattended session's relay at the moment it wants to reply: is it still wanted?
+  server.register("wake.check", async (params: unknown) => {
+    try {
+      if (!globalState) throw new Error("the daemon is still starting");
+      const p = (params ?? {}) as Record<string, unknown>;
+      const agent = cleanIdentityToken(p.agent) || "";
+      const item = typeof p.item === "string" ? p.item : "";
+      const request = Number(p.request);
+      if (!agent || !/^desk_item:[A-Za-z0-9_]+$/.test(item) || !Number.isInteger(request) || request < 0) return { ok: false, error: "not a request" };
+      const items = await deskFeedLocal(globalState.store as unknown as DeskStore, agent);
+      const no = replyNotWanted(agent, items.find((i) => i.id === item), request);
+      return no ? { ok: false, error: no } : { ok: true };
+    } catch (err) {
+      log.error("wake check call failed", { err });
       return { ok: false, error: "failed" };
     }
   });

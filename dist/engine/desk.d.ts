@@ -88,6 +88,18 @@ export interface DeskFeedItem {
  * it, with who wrote them and who replied last. No bodies, no replies' text, no attachments.
  */
 export declare function deskFeed(store: DeskStore, agent: string): Promise<DeskFeedItem[]>;
+/** One open desk item as the waker sees it: who wrote each reply, and which replies an unattended session wrote. No text. */
+export interface LocalFeedItem extends DeskFeedItem {
+    to: string;
+    replyAuthors: string[];
+    unattendedReplies: number[];
+}
+/**
+ * The desk as the waker needs it for an agent on this computer: every open item the agent
+ * wrote or that is addressed to it. Ids, titles and who wrote each reply; no bodies. An
+ * access key never gets this (its feed is deskFeed, addressed items only).
+ */
+export declare function deskFeedLocal(store: DeskStore, agent: string): Promise<LocalFeedItem[]>;
 export interface SharedMemory {
     id: string;
     text: string;

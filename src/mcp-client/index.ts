@@ -34,6 +34,7 @@ import {
 import { IpcClient, IpcError } from "./ipc-client.js";
 import { ensureDaemon, resolveTransport } from "./daemon-spawn.js";
 import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
+import { isUnattended, unattendedPin, unattendedRefusal, unattendedArgs, UNATTENDED_TOOLS } from "../shared/unattended.js";
 import { IpcErrorCode } from "../shared/ipc-types.js";
 import { log } from "../engine/log.js";
 import { resolveAgentIdentity } from "../shared/agent-identity.js";
@@ -87,6 +88,10 @@ export function resolveSessionId(
 const SESSION_ID = resolveSessionId();
 /** Which host this relay serves (claude-code, codex, ...) and its model when known. Sent with every tool call. */
 const AGENT = resolveAgentIdentity();
+/** True when this relay serves a session nobody is watching (see shared/unattended.ts). */
+const UNATTENDED = isUnattended();
+const UNATTENDED_PIN = UNATTENDED ? unattendedPin() : null;
+let unattendedReplies = 0;
 
 /** Decide what to do given a version-mismatch outcome from meta.requestSupersede.
  *  Pure function so the policy is testable without real socket setup. */
@@ -296,6 +301,22 @@ async function handleToolCall(
   if (!ipcMethod) {
     return { content: [{ type: "text", text: `Unknown tool: ${toolName}` }] };
   }
+  // An unattended session (started by the gateway's waker) has one desk item: read it, reply once.
+  if (UNATTENDED) {
+    const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true }) as { content: Array<{ type: "text"; text: string }> };
+    const no = unattendedRefusal(toolName, args, UNATTENDED_PIN, unattendedReplies);
+    if (no) return refuse(no);
+    args = unattendedArgs(args);
+    if (args.action === "reply") {
+      // Is the reply still wanted? Asked of the daemon now, not assumed from when the session started.
+      try {
+        const client = await getOrConnectIpc();
+        const ok = await client.call<{ ok?: boolean; error?: string }>("wake.check" as never, { agent: AGENT.agent, item: UNATTENDED_PIN!.item, request: UNATTENDED_PIN!.request }, 30_000);
+        if (!ok?.ok) return refuse(`Not sent: ${ok?.error ?? "the daemon did not confirm this reply is still wanted"}. Write nothing more on this item.`);
+      } catch (e) { return refuse(`Not sent: the check before replying failed (${(e as Error).message.slice(0, 120)}).`); }
+      unattendedReplies++; // counted before it is sent: a reply that may have landed is never sent twice
+    }
+  }
   try {
     const client = await getOrConnectIpc();
     const result = await client.call<{ content: Array<{ type: "text"; text: string }> }>(
@@ -360,7 +381,7 @@ async function main(): Promise<void> {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: MCP_TOOLS,
+    tools: UNATTENDED ? MCP_TOOLS.filter((t) => UNATTENDED_TOOLS.has(t.name)) : MCP_TOOLS,
   }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;

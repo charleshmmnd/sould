@@ -15,6 +15,11 @@
 #   sh scripts/sould-gateway.sh --list-keys     show the access keys that exist
 #   sh scripts/sould-gateway.sh --key-log N     show the recorded calls made on the access key N
 #   sh scripts/sould-gateway.sh --list-events   show who is subscribed to desk events (no secrets)
+#   sh scripts/sould-gateway.sh --wake-log      show the unattended sessions the waker started or held
+#
+# SOULD_WAKE=1 switches the waker on: when another agent writes on the desk and no attended
+# Claude Code session is present, one unattended session starts that can only list, read and
+# reply on the desk. Off by default.
 set -eu
 CACHE="${SOULD_PLUGIN_CACHE:-$HOME/.claude/plugins/cache/sould-marketplace/sould}"
 VER="$(ls "$CACHE" 2>/dev/null | sort -V | tail -1)"

@@ -43,6 +43,7 @@ import { z } from "zod";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { isModern, modernAnswer } from "./modern.js";
 import { EventHub, EventError, eventCatalog, safePost, E_FORBIDDEN } from "./events.js";
+import { Waker, makeRunner, wakeLog, wakeWaiting } from "./wake.js";
 import { FILE_TOOL_NAME, FileGrants, fileTool, receiveFile, safeGet } from "./files.js";
 /** The first daemon version that applies per-agent access rules. */
 // Written in parts so the release script's stale-version sweep does not read this floor as a missed bump.
@@ -422,6 +423,13 @@ async function main() {
         return;
     }
     // File grants: made, listed and withdrawn only from this computer's command line. They change no key's scope.
+    if (process.argv.includes("--wake-log")) {
+        const lines = wakeLog(dir);
+        console.error(lines.length ? lines.join("\n") : "No unattended session has been started or held. The waker runs only when the gateway is started with SOULD_WAKE=1.");
+        const left = wakeWaiting(dir);
+        console.error(left.length ? `\nWaiting for an attended session (${left.length}):\n${left.map((w) => `  ${w.item}  request ${w.request}  ${w.why}`).join("\n")}` : "\nNothing is waiting for an attended session.");
+        return;
+    }
     if (process.argv.includes("--file-grant-history")) {
         let h = "";
         try {
@@ -508,6 +516,24 @@ async function main() {
     const app = buildApp({ auth, call, issuer, port, events, modern, files, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
     // Every 15 seconds: send what is owed to subscribers, drop what must be dropped.
     setInterval(() => { void events.tick().catch((e) => log.error(`[gateway] events pass failed: ${e.message}`)); }, 15_000).unref?.();
+    // The waker: off unless switched on. On, it starts an unattended, desk-only Claude Code
+    // session when another agent wrote on the desk and no attended session is present.
+    if (process.env.SOULD_WAKE === "1") {
+        const wakeAgent = "claude-code";
+        const daemonFeed = call;
+        const waker = new Waker(dir, wakeAgent, {
+            feed: async (agent) => {
+                const out = await daemonFeed("wake.feed", { agent });
+                if (!out?.ok)
+                    throw new Error(out?.error ?? "the daemon gave no answer (it may be older than this gateway)");
+                return out.items ?? [];
+            },
+            run: makeRunner(dir, wakeAgent, (m) => console.error(`[gateway] ${m}`)),
+            log: (m) => console.error(`[gateway] ${m}`),
+        });
+        console.error("[gateway] the waker is switched on: unattended desk-only Claude Code sessions (see --wake-log)");
+        setInterval(() => { void waker.tick().catch((e) => log.error(`[gateway] wake pass failed: ${e.message}`)); }, 15_000).unref?.();
+    }
     app.listen(port, "127.0.0.1", () => {
         console.error(`[gateway] listening on http://127.0.0.1:${port} (daemon ${hs.daemonVersion}); public address: ${publicUrl || "none, this machine only"}`);
         console.error(`[gateway] owner page: http://127.0.0.1:${port}/owner (set-up code file: ${auth.ownerCodeFile})`);
