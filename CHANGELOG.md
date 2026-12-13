@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-13
+
 ### Changed
 - **The silent wake-up warning says only what this side can see.** It read "has not started"; the other model's run history showed runs were created for every wake-up and then sat queued or failed. It now reads "no desk activity seen since".
 
