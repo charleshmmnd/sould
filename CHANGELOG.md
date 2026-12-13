@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-13
+
 ### Fixed
 - Readings: a recording source that leaves `failed` out was shown as "0 failed". It now reads "failures not measured", because a zero nobody counted looks the same as no failures.
 
