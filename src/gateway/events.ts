@@ -32,6 +32,9 @@ export const EVENT_NAME = "desk.waiting";
 export const MAX_EVENTS_PER_ITEM = 8;
 export const MAX_EVENTS_PER_HOUR = 20;
 export const MAX_ATTEMPTS = 5;
+/** An event the agent has not answered is sent again after this long, this many times at most. */
+export const REMIND_AFTER_MS = 10 * 60_000;
+export const MAX_REMINDERS = 2;
 export const MAX_SUBSCRIPTIONS_PER_KEY = 4;
 export const DEFAULT_TTL_MS = 7 * 24 * 3600_000;
 export const MAX_TTL_MS = 30 * 24 * 3600_000;
@@ -68,7 +71,7 @@ export function eventCatalog(): Array<Record<string, unknown>> {
 
 /** One desk item addressed to an agent, as the daemon reports it for events. */
 export interface FeedItem { id: string; kind: string; title: string; author: string; status: string; replies: number; lastReplyAuthor: string }
-export interface WaitingEvent { eventId: string; item: string; reason: "assigned" | "reply"; replyNumber: number; from: string; kind: string; title: string }
+export interface WaitingEvent { eventId: string; item: string; reason: "assigned" | "reply" | "reminder"; replyNumber: number; from: string; kind: string; title: string }
 
 /**
  * The events an agent is owed for the desk as it stands. An event is owed only for something
@@ -89,6 +92,27 @@ export function eventsOwed(agent: string, items: FeedItem[]): WaitingEvent[] {
   return out;
 }
 
+/**
+ * The reminder owed for an event that was accepted and never answered, or null.
+ *
+ * 2026-12-13: the receiver accepted wake-ups and its runs then failed or never began, so one
+ * delivery was not enough. An event is still in `owed` only while the item waits on the agent,
+ * so an answer ends the reminders by itself. A note asks for no answer and an agreed item is
+ * settled: neither is reminded. Bounded: MAX_REMINDERS per event, each REMIND_AFTER_MS apart.
+ */
+export function reminderOwed(ev: WaitingEvent, status: string, sent: Set<string>, sentAt: Record<string, number>, now: number): WaitingEvent | null {
+  if (ev.kind === "note" || status === "agreed" || !sent.has(ev.eventId)) return null;
+  let last = ev.eventId;
+  for (let n = 1; n <= MAX_REMINDERS; n++) {
+    const id = `${ev.eventId}_n${n}`;
+    if (sent.has(id)) { last = id; continue; }
+    const at = sentAt[last];
+    if (at === undefined || now - at < REMIND_AFTER_MS) return null;
+    return { ...ev, eventId: id, reason: "reminder" };
+  }
+  return null;
+}
+
 export interface Subscription {
   id: string; key: string; agent: string; url: string; secret: string; oldSecret?: string;
   args: string; expiresAt: number; createdAt: number;
@@ -101,6 +125,8 @@ interface HubFile {
   times: Record<string, number[]>;
   /** Per event: failed attempts so far. */
   tries: Record<string, number>;
+  /** Per event: when it was accepted by a receiver. What a reminder is timed from. */
+  sentAt?: Record<string, number>;
 }
 
 export interface WebhookResult { status: number; body: string }
@@ -159,7 +185,7 @@ export class EventHub {
     let raw: Partial<HubFile> = {};
     try { if (existsSync(this.file)) raw = JSON.parse(readFileSync(this.file, "utf8")) as Partial<HubFile>; } catch { raw = {}; }
     const obj = <T>(v: unknown): Record<string, T> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, T>) : {});
-    return { subs: obj<Subscription>(raw.subs), sent: obj<string[]>(raw.sent), times: obj<number[]>(raw.times), tries: obj<number>(raw.tries) };
+    return { subs: obj<Subscription>(raw.subs), sent: obj<string[]>(raw.sent), times: obj<number[]>(raw.times), tries: obj<number>(raw.tries), sentAt: obj<number>(raw.sentAt) };
   }
   private write(f: HubFile): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -264,12 +290,23 @@ export class EventHub {
       for (const [key, subs] of byKey) {
         const live = this.deps.keyScope(key)!;
         let owed: WaitingEvent[];
-        try { owed = eventsOwed(live.agent, await this.deps.feed(live.agent, { ...live.scope, key })); }
+        const statusOf = new Map<string, string>();
+        try { const feed = await this.deps.feed(live.agent, { ...live.scope, key }); for (const i of feed) statusOf.set(i.id, String(i.status)); owed = eventsOwed(live.agent, feed); }
         catch (e) { this.say(`events: the desk could not be read for ${key}: ${(e as Error).message}`); continue; }
-        for (const ev of owed) {
+        // First deliveries before reminders: a reminder must never use up the hour and starve new work.
+        { const done = new Set(this.read().sent[key] ?? []); owed.sort((a, b) => Number(done.has(a.eventId)) - Number(done.has(b.eventId))); }
+        for (const first of owed) {
           f = this.read();
           const sent = new Set(f.sent[key] ?? []);
-          if (sent.has(ev.eventId)) continue;
+          let ev = first;
+          if (sent.has(first.eventId)) {
+            // Accepted before. If the item still waits on the agent, it may be owed a reminder.
+            const at = f.sentAt ?? {};
+            if (at[first.eventId] === undefined && !Object.keys(at).some((k) => k.startsWith(`${first.eventId}_n`))) { f.sentAt = { ...at, [first.eventId]: this.now() }; this.write(f); continue; } // sent before times were kept: the clock starts now
+            const again = reminderOwed(first, statusOf.get(first.item) ?? "", sent, at, this.now());
+            if (!again) continue;
+            ev = again;
+          }
           // Ceilings. An item that keeps producing events, or a key that is sent too many in an hour, stops here.
           const prefix = ev.eventId.replace(/_(0|r\d+)$/, "_");
           if ([...sent].filter((x) => x.startsWith(prefix)).length >= MAX_EVENTS_PER_ITEM) { this.say(`events: ${ev.item} reached its ceiling of ${MAX_EVENTS_PER_ITEM} events; nothing more is sent for it`); this.mark(key, ev.eventId, false); continue; }
@@ -313,7 +350,7 @@ export class EventHub {
   private mark(key: string, eventId: string, counted: boolean): void {
     const f = this.read();
     f.sent[key] = [...new Set([...(f.sent[key] ?? []), eventId])].slice(-SENT_KEPT);
-    if (counted) f.times[key] = [...(f.times[key] ?? []).filter((x) => x > this.now() - 3600_000), this.now()];
+    if (counted) { f.times[key] = [...(f.times[key] ?? []).filter((x) => x > this.now() - 3600_000), this.now()]; const keep = new Set(Object.values(f.sent).flat()); f.sentAt = Object.fromEntries(Object.entries({ ...(f.sentAt ?? {}), [eventId]: this.now() }).filter(([k]) => keep.has(k) || k === eventId).slice(-SENT_KEPT)); }
     delete f.tries[eventId];
     this.write(f);
   }

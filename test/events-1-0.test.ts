@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync, statSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -230,7 +230,11 @@ describe("a reply loop stops", () => {
     expect(events()).toHaveLength(MAX_EVENTS_PER_HOUR);
     now += 61 * 60_000;
     await h.tick();
-    expect(events()).toHaveLength(MAX_EVENTS_PER_HOUR + 6);
+    // The six that waited go first; what is left of the hour goes to reminders for the unanswered, and no further.
+    const after = events().slice(MAX_EVENTS_PER_HOUR).map((p) => (JSON.parse(p.body) as { eventId: string }).eventId);
+    expect(after.slice(0, 6).every((id) => /^evt_m\d+_0$/.test(id))).toBe(true);
+    expect(after.slice(6).every((id) => /_n1$/.test(id))).toBe(true);
+    expect(events()).toHaveLength(2 * MAX_EVENTS_PER_HOUR);
   });
 });
 
@@ -409,5 +413,59 @@ describe("a refusal is never counted as a delivery (found by Astra on 0.15.1)", 
     expect(await h.tick()).toEqual({ sent: 0, failed: 1, dropped: 0, refused: 0 });
     answer = (u, body) => u === URL1 ? { status: 413, body: "" } : { status: 200, body: "" };
     expect(await h.tick()).toEqual({ sent: 1, failed: 0, dropped: 0, refused: 0 });
+  });
+});
+
+describe("reminders for a wake-up that was accepted and never answered (2026-12-13)", () => {
+  const ids = () => events().map((p) => (JSON.parse(p.body) as { eventId: string }).eventId);
+  const MIN = 60_000;
+  it("sends the event again after ten minutes, twice at most, each ten minutes apart", async () => {
+    const h = hub(); await sub(h);
+    await h.tick();
+    expect(ids()).toEqual(["evt_a1_0"]);
+    now += 9 * MIN; await h.tick();
+    expect(ids()).toEqual(["evt_a1_0"]);
+    now += 2 * MIN; await h.tick();
+    expect(ids()).toEqual(["evt_a1_0", "evt_a1_0_n1"]);
+    expect((JSON.parse(events()[1]!.body) as { data: { reason: string } }).data.reason).toBe("reminder");
+    now += 5 * MIN; await h.tick();
+    expect(ids()).toHaveLength(2);
+    now += 6 * MIN; await h.tick();
+    expect(ids()).toEqual(["evt_a1_0", "evt_a1_0_n1", "evt_a1_0_n2"]);
+    now += 60 * MIN; await h.tick(); await h.tick();
+    expect(ids()).toHaveLength(3);
+    expect(records).toHaveLength(3);
+  });
+  it("an answer ends the reminders", async () => {
+    const h = hub(); await sub(h);
+    await h.tick();
+    feed = [item({ replies: 1, lastReplyAuthor: "astra" })];
+    now += 30 * MIN; await h.tick();
+    expect(ids()).toEqual(["evt_a1_0"]);
+  });
+  it("a note, an agreed item and a closed item are not reminded", async () => {
+    for (const over of [{ kind: "note" }, { status: "agreed" }, { status: "closed" }] as Array<Partial<FeedItem>>) {
+      posts = []; rmSync(dir, { recursive: true, force: true }); dir = mkdtempSync(join(tmpdir(), "sould-events-"));
+      const h = hub(); await sub(h);
+      feed = [item()]; await h.tick();
+      feed = [item(over)]; now += 30 * MIN; await h.tick();
+      expect(ids()).toEqual(["evt_a1_0"]);
+    }
+  });
+  it("an event sent before times were kept starts its clock when first seen, not at once", async () => {
+    const h = hub(); await sub(h);
+    await h.tick();
+    const path = join(dir, "subscriptions.json");
+    const f = JSON.parse(readFileSync(path, "utf8")) as { sentAt?: unknown }; delete f.sentAt; writeFileSync(path, JSON.stringify(f));
+    now += 30 * MIN; await h.tick();
+    expect(ids()).toEqual(["evt_a1_0"]);
+    now += 11 * MIN; await h.tick();
+    expect(ids()).toEqual(["evt_a1_0", "evt_a1_0_n1"]);
+  });
+  it("a reminder counts toward the hourly ceiling and is on the record before it is sent", async () => {
+    const h = hub(); await sub(h);
+    await h.tick(); order = [];
+    now += 11 * MIN; await h.tick();
+    expect(order).toEqual(["record", "post"]);
   });
 });

@@ -4,6 +4,12 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Added
+- **A wake-up that was accepted and never answered is sent again.** On 2026-12-13 the other model's service accepted wake-ups whose runs then failed or never began, and one delivery was all the gateway ever made. Now, while a desk item still waits on the agent, its event is sent again ten minutes after it was accepted, and once more ten minutes after that, as a new event with the reason `reminder`. An answer ends it. A note and an agreed item are not reminded. Reminders are on the access record before they are sent, count toward the hourly ceiling, and go out after first deliveries so they cannot starve new work.
+
+### Fixed
+- Command Center page: a reading whose id is its kind printed the word twice; the Not connected panel was blank once everything was connected (it now says so, and points at Readings for whether each still arrives); the two half-width panels sit side by side instead of each leaving half a row empty.
+
 ## [1.0.4] - 2026-12-13
 
 ### Added

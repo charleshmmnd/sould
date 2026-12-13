@@ -177,11 +177,12 @@ function draw(d){
  else if(!d.readings.rows.length)rd.appendChild(el("div","empty","No job on this machine writes a reading yet. A reading is one small file in the readings folder; see scripts/sould-reading.mjs."));
  else{var n4=el("div","nums");num(n4,d.readings.fresh,"arriving","ok");num(n4,d.readings.warn,"reporting a problem",d.readings.warn?"warn":"");num(n4,d.readings.stale,"stopped arriving",d.readings.stale?"hot":"");num(n4,d.readings.missing||0,"missing",d.readings.missing?"hot":"");num(n4,d.readings.unreadable,"unreadable",d.readings.unreadable?"hot":"");rd.appendChild(n4);
   var ul4=el("ul");d.readings.rows.forEach(function(r){var tag=r.state==="fresh"?["ok","arriving"]:r.state==="warn"?["warn","problem"]:r.state==="stale"?["hot","stopped arriving"]:r.state==="missing"?["hot","missing"]:["hot","unreadable"];
-   var sub=r.id+" · "+r.kind+" · "+(r.at?(r.state==="missing"?"last heard ":"read ")+ago(r.at):"no time")+(r.state==="unreadable"||r.state==="missing"?(r.problem?" · "+r.problem:""):" · good for "+dur(r.goodForS));
+   var sub=(r.id===r.kind?r.id:r.id+" · "+r.kind)+" · "+(r.at?(r.state==="missing"?"last heard ":"read ")+ago(r.at):"no time")+(r.state==="unreadable"||r.state==="missing"?(r.problem?" · "+r.problem:""):" · good for "+dur(r.goodForS));
    if(det&&r.state!=="unreadable"&&r.state!=="missing"){sub+=" · "+(r.state==="stale"?"LAST SAID: ":"")+r.summary;(r.facts||[]).forEach(function(f){sub+=" · "+f.label+": "+f.value});(r.warnings||[]).forEach(function(x){sub+=" · WARNING: "+x})}
    var li4=item(ul4,r.name,sub,[tag]);if(r.state==="stale")li4.style.opacity=".62"});rd.appendChild(ul4);
   if(!det)lockedNote(rd,"what each reading says")}
  var nc=$("ncBody");clear(nc);(d.notConnected||[]).forEach(function(t){item(nc,t,"No reading reaches Sould, so nothing is shown.",[["dim","not connected"]])});
+ if(!nc.firstChild)nc.appendChild(el("div","empty",d.readings&&d.readings.ok?"Every planned source has a reading: the server, the graphics card, recording jobs, deploys and backups. Whether each is still arriving is under Readings.":"Readings could not be read, so this is not known."));
  // ---- controls
  $("wakeStop").style.display=det&&d.waker.ok&&!d.waker.stopped?"":"none";$("wakeGo").style.display=det&&d.waker.ok&&d.waker.stopped?"":"none";
  $("ctlNote").textContent=det?"":"Unlock to use the controls.";
@@ -226,8 +227,8 @@ export function centerPage(): string {
  <div class="panel third"><h2>This machine</h2><div id="macBody"></div></div>
  <div class="panel third"><h2>Memory</h2><div id="memBody"></div></div>
  <div class="panel"><h2>Committed, not live <i>and the waker's record</i></h2><div id="nlBody"></div></div>
- <div class="panel wide"><h2>Readings <i>what local jobs reported, and how old each report is</i></h2><div id="rdBody"></div></div>
  <div class="panel"><h2>Not connected <i>no reading arrives for these</i></h2><ul id="ncBody"></ul></div>
+ <div class="panel wide"><h2>Readings <i>what local jobs reported, and how old each report is</i></h2><div id="rdBody"></div></div>
  <div class="panel wide"><h2>Controls <i>each one asks for your session</i></h2>
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
    <button class="btn stop" id="wakeStop" type="button" style="display:none">Emergency stop: unattended sessions</button>
