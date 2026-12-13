@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { UNATTENDED_CLOSED_STATES } from "../shared/unattended.js";
-import type { DeskStore, LocalFeedItem } from "./desk.js";
+import { deskFeedLocal, type DeskStore, type LocalFeedItem } from "./desk.js";
 
 export interface PendingRequest {
   eventId: string; item: string; request: number; from: string; kind: string; title: string;
@@ -95,4 +95,17 @@ export async function wakeSetStopped(store: DeskStore, stopped: boolean): Promis
 export async function wakeStateSynced(store: DeskStore, fileExists = existsSync(stopFile())): Promise<WakeState> {
   const st = await wakeState(store);
   return fileExists && !st.stopped ? wakeSetStopped(store, true) : st;
+}
+
+/**
+ * What the daemon answers an unattended session before each read: may it go on, and how long
+ * is the thread now. The generation is the one the session was started with, never a fresh
+ * one: after a stop or a resume the old session is told no, and it is given no new number.
+ */
+export async function wakeCheck(store: DeskStore, agent: string, item: string, request: number, generation: number, fileExists = existsSync(stopFile())): Promise<{ ok: true; revision: number } | { ok: false; error: string }> {
+  const st = await wakeStateSynced(store, fileExists);
+  if (st.generation !== generation) return { ok: false, error: "unattended sessions were stopped or resumed after this session was started" };
+  const found = (await deskFeedLocal(store, agent)).find((i) => i.id === item);
+  const no = replyNotWanted(agent, found, request, st.stopped);
+  return no ? { ok: false, error: no } : { ok: true, revision: found!.replies };
 }

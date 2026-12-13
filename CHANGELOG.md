@@ -4,6 +4,10 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Fixed (the waker, still switched off by default; found by Astra reviewing 0.16.2)
+- **An unattended session is bound to the stop generation when it is reserved, not when it first reads.** In 0.16.2 the session was handed the generation on its first read and again on every reread. A session started before a stop and a resume could therefore read afterwards, be handed the new generation, and write. Now the gateway reads the generation at the top of the pass that reserves the session and gives it to the session's relay in its start settings. Every read and the write present that one number, the daemon refuses a read that does not match and hands back no number, and the reply statement refuses the write.
+- A session started without a generation can do nothing.
+
 ## [0.16.2] - 2026-12-13
 
 ### Changed (the waker, still switched off by default; from Astra's third look, at 0.16.1)

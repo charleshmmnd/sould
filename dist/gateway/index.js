@@ -539,9 +539,9 @@ async function main() {
             },
             stopped: async () => {
                 const st = await call("wake.state", {});
-                if (!st?.ok)
+                if (!st?.ok || typeof st.generation !== "number")
                     throw new Error(st?.error ?? "the daemon gave no answer");
-                return st.stopped === true;
+                return { stopped: st.stopped === true, generation: st.generation };
             },
             run: makeRunner(dir, wakeAgent, (m) => console.error(`[gateway] ${m}`)),
             log: (m) => console.error(`[gateway] ${m}`),

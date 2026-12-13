@@ -205,9 +205,15 @@ export class Waker {
             return "busy";
         this.running = true;
         try {
-            let halted;
+            let halted, generation = 0;
             try {
-                halted = await (this.deps.stopped ?? (() => existsSync(join(this.dir, "wake-stop"))))();
+                const sw = await (this.deps.stopped ?? (() => existsSync(join(this.dir, "wake-stop"))))();
+                if (typeof sw === "boolean")
+                    halted = sw;
+                else {
+                    halted = sw.stopped === true;
+                    generation = sw.generation;
+                }
             }
             catch (e) {
                 this.note(`the stop switch could not be read, so nothing is started: ${e.message.slice(0, 120)}`);
@@ -282,7 +288,8 @@ export class Waker {
             }
             if (got !== "ok")
                 return got === "taken" ? "nothing" : "busy";
-            await this.session(p, got);
+            // The generation read at the top of this pass is the one the session is bound to, before it exists.
+            await this.session(p, generation);
             return "ran";
         }
         finally {
@@ -381,12 +388,12 @@ export class Waker {
         this.reconcile(f, items);
         this.write(f);
     }
-    async session(p, _reserved) {
+    async session(p, generation) {
         this.lastNote = "";
         let f;
         let res;
         try {
-            res = await this.deps.run(wakePrompt(p.item), SESSION_LIMIT_MS, { item: p.item, request: p.request });
+            res = await this.deps.run(wakePrompt(p.item), SESSION_LIMIT_MS, { item: p.item, request: p.request, generation });
         }
         catch (e) {
             res = { code: -1, seconds: 0, timedOut: false, output: `could not start: ${e.message.slice(0, 200)}` };
@@ -462,7 +469,7 @@ export function makeRunner(dir, agent, log = () => { }) {
     return (prompt, limitMs, pin) => new Promise((resolve) => {
         mkdirSync(sessions, { recursive: true, mode: 0o700 });
         const cfg = join(work, "mcp.json");
-        writeFileSync(cfg, JSON.stringify({ mcpServers: { sould: { command: process.execPath, args: [relay], env: { SOULD_UNATTENDED: "1", SOULD_UNATTENDED_ITEM: pin.item, SOULD_UNATTENDED_REQUEST: String(pin.request), SOULD_AGENT: agent } } } }), { mode: 0o600 });
+        writeFileSync(cfg, JSON.stringify({ mcpServers: { sould: { command: process.execPath, args: [relay], env: { SOULD_UNATTENDED: "1", SOULD_UNATTENDED_ITEM: pin.item, SOULD_UNATTENDED_REQUEST: String(pin.request), SOULD_UNATTENDED_GENERATION: String(pin.generation), SOULD_AGENT: agent } } } }), { mode: 0o600 });
         // The child must not look like it runs inside another Claude Code session.
         const env = { ...process.env };
         // It must also never fall back to a paid API key: it runs on the owner's own Claude sign-in or not at all.

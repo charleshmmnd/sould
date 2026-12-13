@@ -7,7 +7,7 @@
  * "who wrote last", so a request that arrives while an answer to an earlier one is being
  * written is not lost behind that answer.
  */
-import type { DeskStore, LocalFeedItem } from "./desk.js";
+import { type DeskStore, type LocalFeedItem } from "./desk.js";
 export interface PendingRequest {
     eventId: string;
     item: string;
@@ -46,3 +46,15 @@ export declare function wakeState(store: DeskStore): Promise<WakeState>;
 export declare function wakeSetStopped(store: DeskStore, stopped: boolean): Promise<WakeState>;
 /** The state after taking the stop file into account: a stop file that the row does not know yet is committed to the row now. */
 export declare function wakeStateSynced(store: DeskStore, fileExists?: boolean): Promise<WakeState>;
+/**
+ * What the daemon answers an unattended session before each read: may it go on, and how long
+ * is the thread now. The generation is the one the session was started with, never a fresh
+ * one: after a stop or a resume the old session is told no, and it is given no new number.
+ */
+export declare function wakeCheck(store: DeskStore, agent: string, item: string, request: number, generation: number, fileExists?: boolean): Promise<{
+    ok: true;
+    revision: number;
+} | {
+    ok: false;
+    error: string;
+}>;

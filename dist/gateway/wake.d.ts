@@ -57,11 +57,17 @@ export interface WakeDeps {
     run(prompt: string, limitMs: number, pin: {
         item: string;
         request: number;
+        generation: number;
     }): Promise<SessionResult>;
     now?: () => number;
     log?: (msg: string) => void;
     /** Have unattended sessions been stopped? The gateway asks the daemon, which holds the switch and takes the stop file in. */
-    stopped?: () => boolean | Promise<boolean>;
+    stopped?: () => boolean | WakeSwitch | Promise<boolean | WakeSwitch>;
+}
+/** The stop switch as the daemon holds it. The generation rises on every stop and every resume. */
+export interface WakeSwitch {
+    stopped: boolean;
+    generation: number;
 }
 export interface Waiting {
     eventId: string;

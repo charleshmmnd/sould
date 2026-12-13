@@ -460,9 +460,9 @@ async function main(): Promise<void> {
         return out.items ?? [];
       },
       stopped: async () => {
-        const st = await (call as unknown as (m: string, p: Record<string, unknown>) => Promise<{ ok?: boolean; stopped?: boolean; error?: string }>)("wake.state", {});
-        if (!st?.ok) throw new Error(st?.error ?? "the daemon gave no answer");
-        return st.stopped === true;
+        const st = await (call as unknown as (m: string, p: Record<string, unknown>) => Promise<{ ok?: boolean; stopped?: boolean; generation?: number; error?: string }>)("wake.state", {});
+        if (!st?.ok || typeof st.generation !== "number") throw new Error(st?.error ?? "the daemon gave no answer");
+        return { stopped: st.stopped === true, generation: st.generation };
       },
       run: makeRunner(dir, wakeAgent, (m) => console.error(`[gateway] ${m}`)),
       log: (m) => console.error(`[gateway] ${m}`),

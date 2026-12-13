@@ -81,8 +81,6 @@ const UNATTENDED_PIN = UNATTENDED ? unattendedPin() : null;
 let unattendedReplies = 0;
 /** How many replies the pinned item had just before this session last read it. -1 until it has read. */
 let unattendedRevision = -1;
-/** The stop switch's generation at that same moment. A stop or resume since then makes the reply lose. */
-let unattendedGeneration = -1;
 /** Decide what to do given a version-mismatch outcome from meta.requestSupersede.
  *  Pure function so the policy is testable without real socket setup. */
 export function decideOrphanAction(activeClients) {
@@ -301,11 +299,10 @@ async function handleToolCall(toolName, args) {
             const client = await getOrConnectIpc();
             if (args.action === "read") {
                 // The thread's length is noted before the read. Anything that lands after this makes the reply lose.
-                const c = await client.call("wake.check", { agent: AGENT.agent, item: pin.item, request: pin.request }, 30_000);
-                if (!c?.ok || typeof c.revision !== "number" || typeof c.generation !== "number")
+                const c = await client.call("wake.check", { agent: AGENT.agent, item: pin.item, request: pin.request, generation: pin.generation }, 30_000);
+                if (!c?.ok || typeof c.revision !== "number")
                     return refuse(`Nothing to do: ${c?.error ?? "the daemon did not confirm this request still stands"}. Do not reply.`);
                 unattendedRevision = c.revision;
-                unattendedGeneration = c.generation;
                 args = { action: "read", id: pin.item };
             }
             else {
@@ -313,7 +310,7 @@ async function handleToolCall(toolName, args) {
                     return refuse("Read the item first (action read). A reply is taken only from a session that has read the thread.");
                 unattendedReplies++; // counted before it is sent: a reply that may have landed is never sent twice
                 const r = unattendedReply(args);
-                const out = await client.call("wake.reply", { agent: AGENT.agent, model: AGENT.model, item: pin.item, request: pin.request, revision: unattendedRevision, generation: unattendedGeneration, body: r.body, needsAttended: r.needsAttended }, 60_000);
+                const out = await client.call("wake.reply", { agent: AGENT.agent, model: AGENT.model, item: pin.item, request: pin.request, revision: unattendedRevision, generation: pin.generation, body: r.body, needsAttended: r.needsAttended }, 60_000);
                 return out?.ok ? { content: [{ type: "text", text: `Reply recorded on ${pin.item}${r.needsAttended ? ", marked as needing an attended session" : ""}. This session is finished.` }] } : refuse(`Not sent: ${out?.error ?? "the daemon gave no answer"}. Write nothing more.`);
             }
         }

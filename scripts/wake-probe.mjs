@@ -15,7 +15,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const at = (p) => import(join(root, "dist", p));
 const { SurrealStore } = await at("engine/surreal.js");
 const { deskPost, deskReply, deskRead, deskClose, deskFeedLocal, deskReplyUnattended } = await at("engine/desk.js");
-const { replyNotWanted, pendingRequests, wakeState, wakeSetStopped, wakeStateSynced } = await at("engine/wake-check.js");
+const { replyNotWanted, pendingRequests, wakeState, wakeSetStopped, wakeStateSynced, wakeCheck } = await at("engine/wake-check.js");
 const { Waker, wakeLog, wakeWaiting } = await at("gateway/wake.js");
 const { UNATTENDED_MARK } = await at("shared/unattended.js");
 
@@ -53,12 +53,12 @@ try {
   const rawWrite = (id, request, seen, body) => deskReplyUnattended(store, ME, { id, body, request, revision: seen.revision, generation: seen.generation });
 
   // 1. The plain case, and what is stored with it.
-  let seen;
+  let seen, item;
   let id = await thread("plain");
   let f = await feedOf(id);
   check("the feed gives who wrote each reply, without text", f.replyAuthors.join() === "astra" && !("body" in f) && pendingRequests("claude-code", [f])[0]?.request === 1);
   await wakeReply(id, 1, await seenOf(id), "An answer from the thread alone.");
-  let item = await deskRead(store, { id });
+  item = await deskRead(store, { id });
   let r = item.replies[1];
   check("an unattended reply lands, stamped by the daemon, marked, as information", r.unattended === true && r.request === 1 && r.verdict === "info" && r.body.startsWith(UNATTENDED_MARK) && !r.needs_attended, JSON.stringify({ u: r.unattended, q: r.request, v: r.verdict }));
   f = await feedOf(id);
@@ -107,6 +107,29 @@ try {
   await wakeReply(id, 1, await seenOf(id), "A fresh worker, after the resume.");
   check("a worker started after the resume can answer it", (await deskRead(store, { id })).replies[1]?.unattended === true);
 
+  // The generation is bound when the session is reserved, not when it first reads.
+  id = await thread("launched, then stop and resume before its first read");
+  let bound = (await wakeState(store)).generation;           // what the gateway hands the session at reservation
+  await wakeSetStopped(store, true); await wakeSetStopped(store, false);
+  let c = await wakeCheck(store, "claude-code", id, 1, bound, false);   // the old session's first read
+  check("launched at one generation, stop and resume, first read: the read is refused and no number is handed back", c.ok === false && /stopped or resumed/.test(c.error) && !("generation" in c), JSON.stringify(c));
+  check("and its write with the bound generation is refused", /not sent/.test(await why(rawWrite(id, 1, { revision: 1, generation: bound }, "Old worker."))) && (await deskRead(store, { id })).replies.length === 1);
+
+  id = await thread("read, then stop and resume, then reread");
+  bound = (await wakeState(store)).generation;
+  c = await wakeCheck(store, "claude-code", id, 1, bound, false);
+  check("first read at the bound generation is allowed", c.ok === true && c.revision === 1);
+  await wakeSetStopped(store, true); await wakeSetStopped(store, false);
+  const again = await wakeCheck(store, "claude-code", id, 1, bound, false);
+  check("read, stop and resume, reread: the reread is refused, nothing is refreshed", again.ok === false && /stopped or resumed/.test(again.error));
+  check("and the old worker's write is refused", /not sent/.test(await why(rawWrite(id, 1, { revision: c.revision, generation: bound }, "Old worker."))) && (await deskRead(store, { id })).replies.length === 1);
+  check("the request is still pending", pendingRequests("claude-code", [await feedOf(id)])[0]?.request === 1);
+  const fresh2 = (await wakeState(store)).generation;
+  const c2 = await wakeCheck(store, "claude-code", id, 1, fresh2, false);
+  await rawWrite(id, 1, { revision: c2.revision, generation: fresh2 }, "A fresh worker, reserved after the resume.");
+  item = await deskRead(store, { id });
+  check("one answer, from a worker reserved after the resume", item.replies.length === 2 && item.replies.filter((x) => x.unattended).length === 1, `generations: old ${bound}, fresh ${fresh2}`);
+
   id = await thread("stop file not yet seen");
   seen = await seenOf(id);
   check("a stop file the row has not seen is committed by the reply path itself, and the reply refused", /stopped/.test(await why(wakeReply(id, 1, seen, "Stale.", { stopFile: true }))) && (await wakeState(store)).stopped === true && (await deskRead(store, { id })).replies.length === 1);
@@ -147,15 +170,14 @@ try {
   let launches = 0, hook = async () => {};
   const worker = async (_prompt, _limit, pin) => {
     launches++;
-    const st = await wakeStateSynced(store, existsSync(join(gw, "wake-stop")));
-    const before = await feedOf(pin.item);                     // the relay's wake.check before the read
-    if (replyNotWanted("claude-code", before, pin.request, st.stopped)) return { code: 0, seconds: 0, timedOut: false, output: "" };
-    const mine = { revision: before.replies, generation: st.generation };
+    const ck = await wakeCheck(store, "claude-code", pin.item, pin.request, pin.generation, existsSync(join(gw, "wake-stop"))); // the relay's wake.check before the read
+    if (!ck.ok) return { code: 0, seconds: 0, timedOut: false, output: "" };
+    const mine = { revision: ck.revision, generation: pin.generation };
     await hook(pin);                                           // the worker is thinking
     try { await wakeReply(pin.item, pin.request, mine, "An unattended answer.", { stopFile: existsSync(join(gw, "wake-stop")) }); } catch { /* refused: it writes nothing */ }
     return { code: 0, seconds: 1, timedOut: false, output: "" };
   };
-  const halted = async () => (await wakeStateSynced(store, existsSync(join(gw, "wake-stop")))).stopped;
+  const halted = async () => wakeStateSynced(store, existsSync(join(gw, "wake-stop")));
   const waker = () => new Waker(gw, "claude-code", { feed: (a) => deskFeedLocal(store, a), run: worker, stopped: halted });
   // Each scenario below gets a fresh hour, so the hourly ceiling (tested by itself at the end) does not decide it.
   const { readFileSync } = await import("node:fs");

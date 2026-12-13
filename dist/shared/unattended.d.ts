@@ -18,6 +18,9 @@
  *   - The reply lands only if the thread is exactly as the session read it. The relay notes
  *     the thread's length before each read and hands it to the daemon with the reply; the
  *     daemon checks and appends in one statement (desk.ts, deskReplyUnattended).
+ *   - The stop generation is fixed when the gateway reserves the session, before it is
+ *     started, and never refreshed. Every read and the write present that same number, so a
+ *     session started before a stop can neither read nor write after it, resumed or not.
  *   - To say "an attended session is needed", the worker replies with any verdict other than
  *     info. That is stored with the reply, and the request stays on the waiting list.
  */
@@ -26,9 +29,11 @@ export declare const UNATTENDED_DESK_ACTIONS: ReadonlySet<string>;
 export declare const UNATTENDED_MARK = "[unattended session, desk only: no files, commands or memory were used]";
 /** Statuses in which nothing is started and no unattended reply is taken. */
 export declare const UNATTENDED_CLOSED_STATES: ReadonlySet<string>;
+/** What the session is bound to from the moment it is started: its item, its request, and the stop generation then in force. */
 export interface UnattendedPin {
     item: string;
     request: number;
+    generation: number;
 }
 export declare function isUnattended(env?: NodeJS.ProcessEnv): boolean;
 /** The one item and request this session was started for. A missing or damaged pin allows nothing. */

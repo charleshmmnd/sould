@@ -71,7 +71,7 @@ describe("the check at the moment of replying", () => {
 });
 
 describe("what an unattended session's relay lets through", () => {
-  const pin = { item: "desk_item:a1", request: 2 };
+  const pin = { item: "desk_item:a1", request: 2, generation: 5 };
   it("is switched by SOULD_UNATTENDED=1 only", () => {
     expect(isUnattended({ SOULD_UNATTENDED: "1" })).toBe(true);
     expect(isUnattended({ SOULD_UNATTENDED: "true" })).toBe(false);
@@ -81,7 +81,9 @@ describe("what an unattended session's relay lets through", () => {
     expect(unattendedPin({})).toBeNull();
     expect(unattendedPin({ SOULD_UNATTENDED_ITEM: "desk_item:a1", SOULD_UNATTENDED_REQUEST: "x" })).toBeNull();
     expect(unattendedPin({ SOULD_UNATTENDED_ITEM: "memory:a1", SOULD_UNATTENDED_REQUEST: "1" })).toBeNull();
-    expect(unattendedPin({ SOULD_UNATTENDED_ITEM: "desk_item:a1", SOULD_UNATTENDED_REQUEST: "2" })).toEqual(pin);
+    expect(unattendedPin({ SOULD_UNATTENDED_ITEM: "desk_item:a1", SOULD_UNATTENDED_REQUEST: "2" })).toBeNull(); // no generation: nothing
+    expect(unattendedPin({ SOULD_UNATTENDED_ITEM: "desk_item:a1", SOULD_UNATTENDED_REQUEST: "2", SOULD_UNATTENDED_GENERATION: "" })).toBeNull();
+    expect(unattendedPin({ SOULD_UNATTENDED_ITEM: "desk_item:a1", SOULD_UNATTENDED_REQUEST: "2", SOULD_UNATTENDED_GENERATION: "5" })).toEqual(pin);
     expect(unattendedRefusal("desk", { action: "read", id: pin.item }, null, 0)).toMatch(/nothing/);
   });
   it.each(["recall", "record_finding", "supersede", "owner_approval", "import_memories", "core_memory", "privacy", "create_skill", "introspect"])("refuses the %s tool", (tool) => {
@@ -112,7 +114,7 @@ describe("what an unattended session's relay lets through", () => {
 });
 
 describe("the waker", () => {
-  let dir: string, now: number, feed: LocalFeedItem[], runs: Array<{ prompt: string; pin: { item: string; request: number } }>, order: string[];
+  let dir: string, now: number, feed: LocalFeedItem[], runs: Array<{ prompt: string; pin: { item: string; request: number; generation?: number } }>, order: string[];
   let onRun: (pin: { item: string; request: number }) => SessionResult | Promise<SessionResult>;
   let stopped: boolean, feedFails: boolean;
   const ok: SessionResult = { code: 0, seconds: 3, timedOut: false, output: "" };
@@ -151,7 +153,7 @@ describe("the waker", () => {
     onRun = answering();
     expect(await w.tick()).toBe("ran");
     expect(runs).toHaveLength(1);
-    expect(runs[0]!.pin).toEqual({ item: "desk_item:a1", request: 2 });
+    expect(runs[0]!.pin).toEqual({ item: "desk_item:a1", request: 2, generation: 0 });
     expect(log()).toMatch(/start {2}evt_a1_r2 {2}desk_item:a1 {2}request 2 from astra/);
     expect(log()).toMatch(/end {2}evt_a1_r2 {2}exit 0 {2}3s {2}answered/);
     expect(await w.tick()).toBe("nothing");
@@ -437,6 +439,14 @@ describe("the waker", () => {
     expect(wakeWaiting(dir)).toMatchObject([{ eventId: "evt_b2_r1", why: expect.stringMatching(/gateway stopped/) }]);
   });
 
+  it("binds the session to the stop generation in force when it is reserved", async () => {
+    await started();
+    feed = [item({ replyAuthors: ["astra"] })];
+    const w = new Waker(dir, ME, { feed: async () => feed, run: async (p, _l, pin) => { runs.push({ prompt: p, pin }); return ok; }, now: () => now, stopped: async () => ({ stopped: false, generation: 6 }) });
+    await w.tick();
+    expect(runs[0]!.pin).toEqual({ item: "desk_item:a1", request: 1, generation: 6 });
+  });
+
   it("starts nothing when the stop switch cannot be read", async () => {
     await started();
     feed = [item({ replyAuthors: ["astra"] })];
@@ -481,7 +491,7 @@ describe("how the session is started", () => {
     it("runs in its own folder, pins the item in the relay's settings, and hands over no API key and no outer session", async () => {
       fake(`env > "${dir}/env.txt"; pwd > "${dir}/pwd.txt"; printf '%s\\n' "$@" > "${dir}/args.txt"; echo '{"result":"replied"}'`);
       process.env.ANTHROPIC_API_KEY = "canary-key"; process.env.ANTHROPIC_AUTH_TOKEN = "canary-token"; process.env.CLAUDECODE = "1"; process.env.CLAUDE_CODE_SESSION_ID = "outer"; process.env.SOULD_UNATTENDED_ITEM = "desk_item:wrong";
-      const res = await makeRunner(dir, ME)("PROMPT", 10_000, { item: "desk_item:a1", request: 2 });
+      const res = await makeRunner(dir, ME)("PROMPT", 10_000, { item: "desk_item:a1", request: 2, generation: 7 });
       expect(res).toMatchObject({ code: 0, timedOut: false, output: "" });
       const env = readFileSync(join(dir, "env.txt"), "utf8");
       expect(env).not.toMatch(/canary|CLAUDECODE=|CLAUDE_CODE_SESSION_ID=|SOULD_UNATTENDED/);
@@ -490,14 +500,14 @@ describe("how the session is started", () => {
       expect(args.slice(0, 2)).toEqual(["-p", "PROMPT"]);
       const cfg = JSON.parse(readFileSync(join(dir, "wake", "mcp.json"), "utf8"));
       expect(Object.keys(cfg.mcpServers)).toEqual(["sould"]);
-      expect(cfg.mcpServers.sould.env).toEqual({ SOULD_UNATTENDED: "1", SOULD_UNATTENDED_ITEM: "desk_item:a1", SOULD_UNATTENDED_REQUEST: "2", SOULD_AGENT: ME });
+      expect(cfg.mcpServers.sould.env).toEqual({ SOULD_UNATTENDED: "1", SOULD_UNATTENDED_ITEM: "desk_item:a1", SOULD_UNATTENDED_REQUEST: "2", SOULD_UNATTENDED_GENERATION: "7", SOULD_AGENT: ME });
       expect(cfg.mcpServers.sould.args[0]).toMatch(/mcp-client[\\/]index\.js$/);
     });
 
     it("stops a session at its time limit", async () => {
       fake(`echo $$ > "${dir}/pids"; sleep 30 & echo $! >> "${dir}/pids"; sleep 30`);
       const t0 = Date.now();
-      const res = await makeRunner(dir, ME)("P", 300, { item: "desk_item:a1", request: 0 });
+      const res = await makeRunner(dir, ME)("P", 300, { item: "desk_item:a1", request: 0, generation: 0 });
       expect(res.timedOut).toBe(true);
       expect(res.code).not.toBe(0);
       expect(Date.now() - t0).toBeLessThan(8_000);
@@ -511,14 +521,14 @@ describe("how the session is started", () => {
 
     it("reports a session that fails, with what it said", async () => {
       fake("echo 'usage limit reached' >&2; exit 3");
-      const res = await makeRunner(dir, ME)("P", 10_000, { item: "desk_item:a1", request: 0 });
+      const res = await makeRunner(dir, ME)("P", 10_000, { item: "desk_item:a1", request: 0, generation: 0 });
       expect(res).toMatchObject({ code: 3, timedOut: false });
       expect(res.output).toMatch(/usage limit reached/);
     });
 
     it("reports a claude command that does not exist instead of throwing", async () => {
       process.env.SOULD_WAKE_CLAUDE = join(dir, "no-such-claude");
-      const res = await makeRunner(dir, ME)("P", 10_000, { item: "desk_item:a1", request: 0 });
+      const res = await makeRunner(dir, ME)("P", 10_000, { item: "desk_item:a1", request: 0, generation: 0 });
       expect(res.code).not.toBe(0);
       expect(existsSync(join(dir, "wake", "sessions"))).toBe(true);
     });

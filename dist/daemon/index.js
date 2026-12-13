@@ -54,7 +54,7 @@ import { accessFor, RESTRICTED_AGENT_TOOLS, cleanScope } from "../engine/access.
 import { scopedCall, recordRefused } from "../engine/access-log.js";
 import { keyEvents } from "../engine/key-events.js";
 import { deskFeedLocal, deskReplyUnattended, DeskError } from "../engine/desk.js";
-import { replyNotWanted, stopFile, wakeSetStopped, wakeStateSynced } from "../engine/wake-check.js";
+import { replyNotWanted, stopFile, wakeCheck, wakeSetStopped, wakeStateSynced } from "../engine/wake-check.js";
 import { sealWrite, sealRetire, sealList, SealedError } from "../engine/sealed.js";
 import { handleResources } from "../tools/resources.js";
 import { handlePrivacy } from "../tools/privacy.js";
@@ -1171,13 +1171,10 @@ async function main() {
             const p = (params ?? {});
             const agent = cleanIdentityToken(p.agent) || "";
             const item = typeof p.item === "string" ? p.item : "";
-            const request = Number(p.request);
-            if (!agent || !/^desk_item:[A-Za-z0-9_]+$/.test(item) || !Number.isInteger(request) || request < 0)
+            const request = Number(p.request), generation = Number(p.generation);
+            if (!agent || !/^desk_item:[A-Za-z0-9_]+$/.test(item) || !Number.isInteger(request) || request < 0 || !Number.isInteger(generation))
                 return { ok: false, error: "not a request" };
-            const st = await wakeStateSynced(globalState.store);
-            const items = await deskFeedLocal(globalState.store, agent);
-            const no = replyNotWanted(agent, items.find((i) => i.id === item), request, st.stopped);
-            return no ? { ok: false, error: no } : { ok: true, revision: items.find((i) => i.id === item).replies, generation: st.generation };
+            return await wakeCheck(globalState.store, agent, item, request, generation);
         }
         catch (err) {
             log.error("wake check call failed", { err });

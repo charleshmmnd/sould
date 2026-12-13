@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { UNATTENDED_CLOSED_STATES } from "../shared/unattended.js";
+import { deskFeedLocal } from "./desk.js";
 /** The number of the local agent's newest reply on the item, 0 if it has not replied. */
 export function lastOwnReply(agent, i) {
     for (let n = i.replyAuthors.length; n >= 1; n--)
@@ -92,4 +93,17 @@ export async function wakeSetStopped(store, stopped) {
 export async function wakeStateSynced(store, fileExists = existsSync(stopFile())) {
     const st = await wakeState(store);
     return fileExists && !st.stopped ? wakeSetStopped(store, true) : st;
+}
+/**
+ * What the daemon answers an unattended session before each read: may it go on, and how long
+ * is the thread now. The generation is the one the session was started with, never a fresh
+ * one: after a stop or a resume the old session is told no, and it is given no new number.
+ */
+export async function wakeCheck(store, agent, item, request, generation, fileExists = existsSync(stopFile())) {
+    const st = await wakeStateSynced(store, fileExists);
+    if (st.generation !== generation)
+        return { ok: false, error: "unattended sessions were stopped or resumed after this session was started" };
+    const found = (await deskFeedLocal(store, agent)).find((i) => i.id === item);
+    const no = replyNotWanted(agent, found, request, st.stopped);
+    return no ? { ok: false, error: no } : { ok: true, revision: found.replies };
 }

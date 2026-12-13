@@ -18,6 +18,9 @@
  *   - The reply lands only if the thread is exactly as the session read it. The relay notes
  *     the thread's length before each read and hands it to the daemon with the reply; the
  *     daemon checks and appends in one statement (desk.ts, deskReplyUnattended).
+ *   - The stop generation is fixed when the gateway reserves the session, before it is
+ *     started, and never refreshed. Every read and the write present that same number, so a
+ *     session started before a stop can neither read nor write after it, resumed or not.
  *   - To say "an attended session is needed", the worker replies with any verdict other than
  *     info. That is stored with the reply, and the request stays on the waiting list.
  */
@@ -33,9 +36,12 @@ export function isUnattended(env = process.env) {
 export function unattendedPin(env = process.env) {
     const item = String(env.SOULD_UNATTENDED_ITEM ?? "");
     const request = Number(env.SOULD_UNATTENDED_REQUEST ?? "");
+    const generation = Number(env.SOULD_UNATTENDED_GENERATION ?? "");
     if (!/^desk_item:[A-Za-z0-9_]+$/.test(item) || !Number.isInteger(request) || request < 0)
         return null;
-    return { item, request };
+    if (env.SOULD_UNATTENDED_GENERATION === undefined || env.SOULD_UNATTENDED_GENERATION === "" || !Number.isInteger(generation) || generation < 0)
+        return null;
+    return { item, request, generation };
 }
 /** Why this call is refused in an unattended session, or null when it may go on. */
 export function unattendedRefusal(tool, args, pin, repliesSoFar) {

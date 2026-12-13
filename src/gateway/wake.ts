@@ -61,12 +61,14 @@ export interface WakeDeps {
   /** Open desk items the agent wrote or was sent, from the daemon. Ids and who wrote each reply. */
   feed(agent: string): Promise<LocalFeedItem[]>;
   /** Start one unattended session for one request and wait for it to end. */
-  run(prompt: string, limitMs: number, pin: { item: string; request: number }): Promise<SessionResult>;
+  run(prompt: string, limitMs: number, pin: { item: string; request: number; generation: number }): Promise<SessionResult>;
   now?: () => number;
   log?: (msg: string) => void;
   /** Have unattended sessions been stopped? The gateway asks the daemon, which holds the switch and takes the stop file in. */
-  stopped?: () => boolean | Promise<boolean>;
+  stopped?: () => boolean | WakeSwitch | Promise<boolean | WakeSwitch>;
 }
+/** The stop switch as the daemon holds it. The generation rises on every stop and every resume. */
+export interface WakeSwitch { stopped: boolean; generation: number }
 export interface Waiting { eventId: string; item: string; request: number; why: string; at: number }
 interface WakeFile {
   /** False until the first pass has taken the desk as it stood at switch-on as seen. */
@@ -205,8 +207,11 @@ export class Waker {
     if (this.running) return "busy";
     this.running = true;
     try {
-      let halted: boolean;
-      try { halted = await (this.deps.stopped ?? (() => existsSync(join(this.dir, "wake-stop"))))(); }
+      let halted: boolean, generation = 0;
+      try {
+        const sw = await (this.deps.stopped ?? (() => existsSync(join(this.dir, "wake-stop"))))();
+        if (typeof sw === "boolean") halted = sw; else { halted = sw.stopped === true; generation = sw.generation; }
+      }
       catch (e) { this.note(`the stop switch could not be read, so nothing is started: ${(e as Error).message.slice(0, 120)}`); return "feed-failed"; }
       if (halted) { this.note("stopped: unattended sessions are switched off, nothing is started"); return "stopped"; }
       let items: LocalFeedItem[];
@@ -254,7 +259,8 @@ export class Waker {
       const got = this.reserve(p);
       if (got === "ceiling") { this.note(`waiting, ${MAX_WAKES_PER_HOUR} sessions already started this hour: ${owed.map((e) => e.eventId).join(" ")}`); return "ceiling"; }
       if (got !== "ok") return got === "taken" ? "nothing" : "busy";
-      await this.session(p, got);
+      // The generation read at the top of this pass is the one the session is bound to, before it exists.
+      await this.session(p, generation);
       return "ran";
     } finally { this.running = false; }
   }
@@ -327,11 +333,11 @@ export class Waker {
     this.write(f);
   }
 
-  private async session(p: PendingRequest, _reserved: "ok"): Promise<void> {
+  private async session(p: PendingRequest, generation: number): Promise<void> {
     this.lastNote = "";
     let f: WakeFile;
     let res: SessionResult;
-    try { res = await this.deps.run(wakePrompt(p.item), SESSION_LIMIT_MS, { item: p.item, request: p.request }); }
+    try { res = await this.deps.run(wakePrompt(p.item), SESSION_LIMIT_MS, { item: p.item, request: p.request, generation }); }
     catch (e) { res = { code: -1, seconds: 0, timedOut: false, output: `could not start: ${(e as Error).message.slice(0, 200)}` }; }
     // Did an answer land? Asked of the desk, not of the session, and only a reply after the request counts.
     let after: LocalFeedItem[] | null = null;
@@ -393,7 +399,7 @@ export function makeRunner(dir: string, agent: string, log: (m: string) => void 
   return (prompt, limitMs, pin) => new Promise<SessionResult>((resolve) => {
     mkdirSync(sessions, { recursive: true, mode: 0o700 });
     const cfg = join(work, "mcp.json");
-    writeFileSync(cfg, JSON.stringify({ mcpServers: { sould: { command: process.execPath, args: [relay], env: { SOULD_UNATTENDED: "1", SOULD_UNATTENDED_ITEM: pin.item, SOULD_UNATTENDED_REQUEST: String(pin.request), SOULD_AGENT: agent } } } }), { mode: 0o600 });
+    writeFileSync(cfg, JSON.stringify({ mcpServers: { sould: { command: process.execPath, args: [relay], env: { SOULD_UNATTENDED: "1", SOULD_UNATTENDED_ITEM: pin.item, SOULD_UNATTENDED_REQUEST: String(pin.request), SOULD_UNATTENDED_GENERATION: String(pin.generation), SOULD_AGENT: agent } } } }), { mode: 0o600 });
     // The child must not look like it runs inside another Claude Code session.
     const env: NodeJS.ProcessEnv = { ...process.env };
     // It must also never fall back to a paid API key: it runs on the owner's own Claude sign-in or not at all.
