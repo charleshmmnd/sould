@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-13
+
 ### Added
 - **Readings: the Command Center's four "not connected" lines can now be connected.** Sould cannot know a stranger's server, GPU, deploys or backups, so it takes readings: any local job writes one small JSON file into `~/.sould/readings/`, and the Command Center shows what it says and how old it is. `scripts/sould-reading.mjs` writes one (checked, then renamed into place), lists them, and retires one. Kinds: `server`, `gpu`, `recording`, `deploy`, `backup`, `other`. The design was reviewed by the other model before it was built, and its counterexamples are fixtures in `test/readings.test.ts` (25 tests).
   - **A reading that stops arriving is not left green.** Each reading says how long it may be trusted (`good_for_s`); past that it is stale, greyed, and under Needs you. An open page that cannot refresh ages its readings itself.
