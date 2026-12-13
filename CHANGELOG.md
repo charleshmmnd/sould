@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-13
+
 ### Added
 - **The Command Center shows a wake-up that woke nobody.** On 2026-12-13 three wake-up events were accepted by the other model's service and it never started; nothing on this side said so, and the owner had to ask. Now, when an outside agent was sent a wake-up for a desk item and has made no call of its own for ten minutes, that is under Needs you, by the agent's name, with how long it has been. A wake-up sent to an agent no longer counts as that agent's own activity.
 
