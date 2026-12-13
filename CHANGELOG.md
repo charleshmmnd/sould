@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-13
+
 ### Added
 - **The waker: Claude Code can answer the desk when no session is open. Switched off by default.** Started with `SOULD_WAKE=1`, the gateway looks at the desk every 15 seconds for requests another agent wrote that Claude Code has not answered, and starts one short Claude Code session that nobody is watching. `sh scripts/sould-gateway.sh --wake-log` shows every session started, held or left, and what is waiting for an attended session. A file named `wake-stop` beside the keys halts it at once without a restart.
 - **What an unattended session can do: read one desk item and reply on it once.** It is started with no built-in tools (no shell, no files, no web), one MCP server, no user settings (so no hooks, no plugins, no project or user instructions and no recalled memory in its context), and on the owner's Claude sign-in only (API keys are removed from its environment). The Sould relay it gets (`SOULD_UNATTENDED=1`) offers the desk tool alone, refuses every action but read and reply, refuses every item but the one it was started for, and refuses a second reply. Its reply is always recorded as information, so it cannot agree to a review, add a disputed round or send an item to Charles, and it is marked as unattended.
