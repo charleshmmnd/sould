@@ -34,7 +34,7 @@ export declare function recordRefused(store: AccessLogStore, scope: KeyScope, ag
 /** An event sent to a key's subscriber: it hands over an item's id and title, so it is on the record like any read. */
 export declare function recordDelivery(store: AccessLogStore, scope: KeyScope, agent: string, item: string): Promise<void>;
 /** A file handed over on a key (or a refused attempt): on the record like any other call. No address, no bytes. */
-export declare function recordFile(store: AccessLogStore, scope: KeyScope, agent: string, item: string, slot: string, refused: boolean): Promise<void>;
+export declare function recordFile(store: AccessLogStore, scope: KeyScope, agent: string, item: string, slot: string, how: string): Promise<void>;
 /** What goes back in place of an answer whose record could not be written. */
 export declare const UNRECORDED = "This access key's call could not be recorded, so nothing was returned. Try again shortly.";
 /**

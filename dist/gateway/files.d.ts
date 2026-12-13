@@ -36,7 +36,10 @@ export interface FileGrant {
 /** The grants file beside the keys. Written only from the command line on this computer. */
 export declare class FileGrants {
     readonly file: string;
+    /** Every grant and withdrawal, one timed line each, so "when was it withdrawn" has an exact answer. */
+    readonly history: string;
     constructor(dir: string);
+    private note;
     list(): FileGrant[];
     forKey(key: string | undefined): FileGrant[];
     allows(key: string | undefined, item: string, slot: string): boolean;
@@ -52,6 +55,8 @@ export type FileGet = (url: string, maxBytes: number) => Promise<Fetched>;
 export declare function trustedHost(host: string, trusted?: readonly string[]): boolean;
 /** The real download: HTTPS, a trusted host, every resolved address public, no redirect, a size ceiling. */
 export declare const safeGet: FileGet;
+/** What the access record says about one hand-over: the attempt before the fetch, then how it ended. */
+export type FileOutcome = "attempt" | "kept" | "duplicate" | "not kept" | "refused";
 export interface FileDeps {
     /** The gateway's folder: grants live in it, and the staging folder is under it. */
     dir: string;
@@ -60,13 +65,14 @@ export interface FileDeps {
     /** Is this desk item open and addressed to this agent right now? Asked of the daemon. */
     itemOpenFor: (agent: string, scope: unknown, item: string) => Promise<boolean>;
     /** Write the call to the access record. Throws when it could not be written. */
-    record: (agent: string, scope: unknown, item: string, slot: string, outcome: "allowed" | "refused") => Promise<void>;
+    record: (agent: string, scope: unknown, item: string, slot: string, outcome: FileOutcome) => Promise<void>;
     log?: (m: string) => void;
     trusted?: readonly string[];
     maxBytes?: number;
 }
 /** A failure named by its kind only. An error's own text can carry the address it failed on, so it is never logged. */
 export declare function failureKind(e: unknown): string;
+export type FileResult = "kept" | "duplicate" | "refused";
 export declare const FILE_UNRECORDED = "This access key's call could not be recorded, so nothing was fetched or kept. Try again shortly.";
 /** Where a slot's file is kept. The caller never chooses or sees this path. */
 export declare function stagedPath(dir: string, item: string, slot: string): string;
@@ -76,4 +82,8 @@ export declare function receiveFile(deps: FileDeps, keyName: string | undefined,
         type: "text";
         text: string;
     }[];
+    structuredContent: {
+        result: FileResult;
+    };
+    isError: boolean;
 }>;

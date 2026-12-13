@@ -51,7 +51,9 @@ const rpc = async (key: string, method: string, params: unknown = {}) => {
   return (await r.json()) as { result?: { tools?: Array<{ name: string }>; content?: Array<{ text: string }> }; error?: { message: string } };
 };
 const tools = async (key: string) => ((await rpc(key, "tools/list")).result!.tools ?? []).map((t) => t.name);
-const hand = async (key: string, args: Record<string, unknown>) => (await rpc(key, "tools/call", { name: FILE_TOOL_NAME, arguments: { id: ITEM, slot: SLOT, file: { download_url: URL_OK, file_id: "file_1" }, ...args } })).result!.content![0]!.text;
+type Full = { content: Array<{ text: string }>; isError?: boolean; structuredContent?: { result?: string } };
+const handFull = async (key: string, args: Record<string, unknown>) => (await rpc(key, "tools/call", { name: FILE_TOOL_NAME, arguments: { id: ITEM, slot: SLOT, file: { download_url: URL_OK, file_id: "file_1" }, ...args } })).result as unknown as Full;
+const hand = async (key: string, args: Record<string, unknown>) => (await handFull(key, args)).content[0]!.text;
 const staged = () => { const d = join(dir, "inbox"); return existsSync(d) ? readdirSync(d, { recursive: true }).map(String).filter((f) => f.endsWith(".png") || f.endsWith(".part")) : []; };
 const records = () => calls.filter((c) => c.method === "key.events" && c.params.op === "file").map((c) => `${c.params.outcome} ${c.params.item} ${c.params.slot}`);
 
@@ -93,9 +95,7 @@ describe("a granted hand-over", () => {
     expect(out).toBe(`Kept: ${SLOT} for ${ITEM}, ${PNG.length} bytes, sha256 ${SHA}.`);
     expect(readFileSync(stagedPath(dir, ITEM, SLOT)).equals(PNG)).toBe(true);
     expect(staged()).toHaveLength(1);
-    expect(records()).toEqual([`allowed ${ITEM} ${SLOT}`]);
-    const fileRec = calls.findIndex((c) => c.params.op === "file");
-    expect(fileRec).toBeGreaterThanOrEqual(0);
+    expect(records()).toEqual([`attempt ${ITEM} ${SLOT}`, `kept ${ITEM} ${SLOT}`]);
     expect(out + logs.join(" ") + JSON.stringify(calls)).not.toMatch(/SECRETSIG|file-abc/);
     expect(logs.join(" ")).toMatch(/from files\.oaiusercontent\.com/);
   });
@@ -107,6 +107,43 @@ describe("a granted hand-over", () => {
     expect(await hand("astra-desk", {})).toMatch(/already holds a different picture.*not replaced/);
     expect(readFileSync(stagedPath(dir, ITEM, SLOT)).equals(PNG)).toBe(true);
     expect(staged()).toHaveLength(1);
+  });
+});
+
+describe("a caller can tell what happened without reading the sentence", () => {
+  it("kept and duplicate are not errors and say so in a word; every refusal is an error and says refused", async () => {
+    await start(true);
+    const first = await handFull("astra-desk", {});
+    expect([first.isError, first.structuredContent?.result]).toEqual([false, "kept"]);
+    const again = await handFull("astra-desk", {});
+    expect([again.isError, again.structuredContent?.result]).toEqual([false, "duplicate"]);
+    answer = () => ({ status: 200, body: PNG2, tooLarge: false });
+    const different = await handFull("astra-desk", {});
+    const otherSlot = await handFull("astra-desk", { slot: "other-picture" });
+    answer = () => ({ status: 200, body: PNG, tooLarge: false });
+    const wrongDigest = await handFull("astra-desk", { slot: "ca-lump-02-tail", sha256: "0".repeat(64) });
+    recordWorks = false;
+    const unrecorded = await handFull("astra-desk", { slot: "ca-lump-02-tail" });
+    for (const r of [different, otherSlot, wrongDigest, unrecorded]) expect([r.isError, r.structuredContent?.result]).toEqual([true, "refused"]);
+    const noGrant = await handFull("other-key", {});
+    expect(noGrant.isError).toBe(true);
+  });
+  it("the record says how each hand-over ended, and only kept means a file was stored", async () => {
+    await start(true);
+    await hand("astra-desk", {}); await hand("astra-desk", {});
+    answer = () => ({ status: 200, body: PNG2, tooLarge: false });
+    await hand("astra-desk", {});
+    await hand("astra-desk", { slot: "other-picture" });
+    const t = `${ITEM} ${SLOT}`;
+    expect(records()).toEqual([`attempt ${t}`, `kept ${t}`, `attempt ${t}`, `duplicate ${t}`, `attempt ${t}`, `not kept ${t}`, `refused ${ITEM} other-picture`]);
+    expect(records().filter((r) => r.startsWith("kept"))).toHaveLength(staged().length);
+  });
+  it("if the kept line cannot be written, the file is not kept", async () => {
+    await start(true);
+    answer = () => { recordWorks = false; return { status: 200, body: PNG, tooLarge: false }; };
+    const r = await handFull("astra-desk", {});
+    expect(r.content[0]!.text).toBe(FILE_UNRECORDED); expect(r.isError).toBe(true);
+    expect(staged()).toEqual([]);
   });
 });
 
@@ -186,6 +223,15 @@ describe("the pieces", () => {
     await expect(safeGet("https://u:p@files.oaiusercontent.com/a", 10)).rejects.toThrow(/sign-in/);
     await expect(safeGet("https://localhost/a", 10)).rejects.toThrow(/not a public address/);
   });
+  it("every grant and withdrawal leaves a timed line", async () => {
+    await start(true);
+    const g = new FileGrants(dir);
+    g.revoke("astra-desk", ITEM); g.revoke("astra-desk", ITEM);
+    const lines = readFileSync(g.history, "utf8").trim().split(/\r?\n/);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(new RegExp(`^\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z granted astra-desk ${ITEM} ${SLOT},ca-lump-02-tail$`));
+    expect(lines[1]).toMatch(new RegExp(`Z withdrawn astra-desk ${ITEM}$`));
+  });
   it("a damaged grants file grants nothing", async () => {
     await start(true);
     writeFileSync(join(dir, "file-grants.json"), "{not json");
@@ -196,11 +242,20 @@ describe("the pieces", () => {
     await start(true);
     const rows: Array<Record<string, unknown>> = [];
     const store = { isAvailable: () => true, queryFirst: async (_s: string, b: Record<string, unknown>) => { rows.push(b.entry as Record<string, unknown>); return [{ id: "x" }]; }, queryExec: async () => {} } as never;
-    expect(await keyEvents(store, { op: "file", agent: "astra", scope: { memories: [], desk: [], standing: true, key: "astra-desk" }, item: ITEM, slot: SLOT, outcome: "allowed" })).toEqual({ ok: true });
-    expect(rows[0]).toMatchObject({ key: "astra-desk", agent: "astra", tool: "file", action: "receive", target: `${ITEM} ${SLOT}`, outcome: "allowed" });
-    expect(await keyEvents(store, { op: "file", agent: "astra", scope: { memories: [], desk: [], key: "plain" }, item: ITEM, slot: SLOT, outcome: "allowed" })).toMatchObject({ ok: false });
-    await keyEvents(store, { op: "file", agent: "astra", scope: { memories: [], desk: [], standing: true, key: "astra-desk" }, item: ITEM, slot: SLOT });
-    expect(rows[1]).toMatchObject({ outcome: "refused" });
-    expect(rows).toHaveLength(2);
+    expect(await keyEvents(store, { op: "file", agent: "astra", scope: { memories: [], desk: [], standing: true, key: "astra-desk" }, item: ITEM, slot: SLOT, outcome: "attempt" })).toEqual({ ok: true });
+    expect(rows[0]).toMatchObject({ key: "astra-desk", agent: "astra", tool: "file", action: "attempt", target: `${ITEM} ${SLOT}`, outcome: "allowed", returned: [] });
+    expect(await keyEvents(store, { op: "file", agent: "astra", scope: { memories: [], desk: [], key: "plain" }, item: ITEM, slot: SLOT, outcome: "attempt" })).toMatchObject({ ok: false });
+    const std = { memories: [], desk: [], standing: true, key: "astra-desk" };
+    await keyEvents(store, { op: "file", agent: "astra", scope: std, item: ITEM, slot: SLOT });
+    expect(rows[1]).toMatchObject({ action: "receive", outcome: "refused" });
+    await keyEvents(store, { op: "file", agent: "astra", scope: std, item: ITEM, slot: SLOT, outcome: "allowed" });
+    expect(rows[2]).toMatchObject({ outcome: "refused" });
+    await keyEvents(store, { op: "file", agent: "astra", scope: std, item: ITEM, slot: SLOT, outcome: "kept" });
+    expect(rows[3]).toMatchObject({ action: "kept", outcome: "allowed", returned: [`${ITEM} ${SLOT}`] });
+    await keyEvents(store, { op: "file", agent: "astra", scope: std, item: ITEM, slot: SLOT, outcome: "not kept" });
+    expect(rows[4]).toMatchObject({ action: "not kept", outcome: "refused", returned: [] });
+    await keyEvents(store, { op: "file", agent: "astra", scope: std, item: ITEM, slot: SLOT, outcome: "duplicate" });
+    expect(rows[5]).toMatchObject({ action: "duplicate", outcome: "allowed", returned: [] });
+    expect(rows).toHaveLength(6);
   });
 });

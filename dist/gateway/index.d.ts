@@ -44,6 +44,12 @@ export declare function forwardToolCall(call: DaemonCall, agentRaw: unknown, ses
         type: "text";
         text: string;
     }>;
+} | {
+    isError: boolean;
+    content: {
+        type: "text";
+        text: string;
+    }[];
 }>;
 export interface GatewayOpts {
     auth: GatewayAuth;

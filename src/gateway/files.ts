@@ -22,7 +22,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
@@ -72,7 +72,10 @@ export interface FileGrant { key: string; item: string; slots: string[]; granted
 /** The grants file beside the keys. Written only from the command line on this computer. */
 export class FileGrants {
   readonly file: string;
-  constructor(dir: string) { this.file = join(dir, "file-grants.json"); }
+  /** Every grant and withdrawal, one timed line each, so "when was it withdrawn" has an exact answer. */
+  readonly history: string;
+  constructor(dir: string) { this.file = join(dir, "file-grants.json"); this.history = join(dir, "file-grants.log"); }
+  private note(line: string): void { try { appendFileSync(this.history, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }); } catch { /* the grants file is the truth; the line is for people */ } }
   list(): FileGrant[] {
     try {
       const raw = JSON.parse(readFileSync(this.file, "utf8")) as unknown;
@@ -90,11 +93,13 @@ export class FileGrants {
     const rest = this.list().filter((x) => !(x.key === key && x.item === item));
     mkdirSync(join(this.file, ".."), { recursive: true });
     writeFileSync(this.file, JSON.stringify([...rest, g], null, 1), { mode: 0o600 });
+    this.note(`granted ${key} ${item} ${clean.join(",")}`);
     return g;
   }
   revoke(key: string, item?: string): number {
     const all = this.list(), keep = all.filter((x) => !(x.key === key && (!item || x.item === item)));
     if (keep.length !== all.length) writeFileSync(this.file, JSON.stringify(keep, null, 1), { mode: 0o600 });
+    for (const g of all) if (!keep.includes(g)) this.note(`withdrawn ${g.key} ${g.item}`);
     return all.length - keep.length;
   }
 }
@@ -137,6 +142,9 @@ export const safeGet: FileGet = async (url, maxBytes) => {
   });
 };
 
+/** What the access record says about one hand-over: the attempt before the fetch, then how it ended. */
+export type FileOutcome = "attempt" | "kept" | "duplicate" | "not kept" | "refused";
+
 export interface FileDeps {
   /** The gateway's folder: grants live in it, and the staging folder is under it. */
   dir: string;
@@ -145,7 +153,7 @@ export interface FileDeps {
   /** Is this desk item open and addressed to this agent right now? Asked of the daemon. */
   itemOpenFor: (agent: string, scope: unknown, item: string) => Promise<boolean>;
   /** Write the call to the access record. Throws when it could not be written. */
-  record: (agent: string, scope: unknown, item: string, slot: string, outcome: "allowed" | "refused") => Promise<void>;
+  record: (agent: string, scope: unknown, item: string, slot: string, outcome: FileOutcome) => Promise<void>;
   log?: (m: string) => void;
   trusted?: readonly string[];
   maxBytes?: number;
@@ -161,7 +169,9 @@ export function failureKind(e: unknown): string {
   return typeof code === "string" && /^[A-Z_]{3,30}$/.test(code) ? code : "connection failed";
 }
 
-const say = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+export type FileResult = "kept" | "duplicate" | "refused";
+/** Every answer says what happened in a word a caller can check, and a refusal is an error to the caller. */
+const say = (t: string, result: FileResult = "refused") => ({ content: [{ type: "text" as const, text: t }], structuredContent: { result }, isError: result === "refused" });
 export const FILE_UNRECORDED = "This access key's call could not be recorded, so nothing was fetched or kept. Try again shortly.";
 
 /** Where a slot's file is kept. The caller never chooses or sees this path. */
@@ -191,25 +201,29 @@ export async function receiveFile(deps: FileDeps, keyName: string | undefined, a
   if (!(await deps.itemOpenFor(agent, scope, item))) return refuse(`${item} is not an open desk item addressed to you.`);
 
   // On the record before anything is fetched.
-  try { await deps.record(agent, scope, item, slot, "allowed"); } catch { return say(FILE_UNRECORDED); }
+  try { await deps.record(agent, scope, item, slot, "attempt"); } catch { return say(FILE_UNRECORDED); }
+  // From here on every way out is written to the record as it ended. A file is kept only after "kept" is written.
+  const end = async (t: string, how: "duplicate" | "not kept") => { try { await deps.record(agent, scope, item, slot, how); } catch { /* the attempt is already on the record */ } return say(t, how === "duplicate" ? "duplicate" : "refused"); };
 
   let got: Fetched;
   try { got = await deps.get(url, deps.maxBytes ?? FILE_MAX_BYTES); }
-  catch (e) { deps.log?.(`files: download from ${host} failed (${failureKind(e)})`); return say("The file could not be fetched from the host. Nothing was kept. You can try again."); }
-  if (got.tooLarge) return say(`The file is larger than ${(deps.maxBytes ?? FILE_MAX_BYTES)} bytes. Nothing was kept.`);
-  if (got.status !== 200) return say(`The file host answered ${got.status}. Nothing was kept. You can try again.`);
-  if (got.body.length < 64 || !got.body.subarray(0, 8).equals(PNG_MAGIC)) return say("The file is not a PNG picture. Nothing was kept.");
+  catch (e) { deps.log?.(`files: download from ${host} failed (${failureKind(e)})`); return end("The file could not be fetched from the host. Nothing was kept. You can try again.", "not kept"); }
+  if (got.tooLarge) return end(`The file is larger than ${(deps.maxBytes ?? FILE_MAX_BYTES)} bytes. Nothing was kept.`, "not kept");
+  if (got.status !== 200) return end(`The file host answered ${got.status}. Nothing was kept. You can try again.`, "not kept");
+  if (got.body.length < 64 || !got.body.subarray(0, 8).equals(PNG_MAGIC)) return end("The file is not a PNG picture. Nothing was kept.", "not kept");
   const digest = createHash("sha256").update(got.body).digest("hex");
-  if (want && want !== digest) return say(`The bytes received do not match the SHA-256 you gave (received ${digest}). Nothing was kept.`);
+  if (want && want !== digest) return end(`The bytes received do not match the SHA-256 you gave (received ${digest}). Nothing was kept.`, "not kept");
 
   const dest = stagedPath(deps.dir, item, slot);
-  const receipt = (first: boolean) => say(`${first ? "Kept" : "Already kept, same picture"}: ${slot} for ${item}, ${got.body.length} bytes, sha256 ${digest}.`);
+  const line = (first: boolean) => `${first ? "Kept" : "Already kept, same picture"}: ${slot} for ${item}, ${got.body.length} bytes, sha256 ${digest}.`;
+  const again = () => end(line(false), "duplicate");
   if (existsSync(dest)) {
     const have = createHash("sha256").update(readFileSync(dest)).digest("hex");
-    return have === digest ? receipt(false) : say(`${slot} on ${item} already holds a different picture (sha256 ${have}). It was not replaced. Ask the owner to clear the slot.`);
+    return have === digest ? again() : end(`${slot} on ${item} already holds a different picture (sha256 ${have}). It was not replaced. Ask the owner to clear the slot.`, "not kept");
   }
   // Access is checked again at the moment of keeping: a grant withdrawn or an item closed meanwhile stops it.
-  if (!deps.grants.allows(keyName, item, slot) || !(await deps.itemOpenFor(agent, scope, item))) return say("Access was withdrawn while the file was being fetched. Nothing was kept.");
+  if (!deps.grants.allows(keyName, item, slot) || !(await deps.itemOpenFor(agent, scope, item))) return end("Access was withdrawn while the file was being fetched. Nothing was kept.", "not kept");
+  try { await deps.record(agent, scope, item, slot, "kept"); } catch { return say(FILE_UNRECORDED); }
   mkdirSync(join(dest, ".."), { recursive: true, mode: 0o700 });
   const tmp = `${dest}.${randomBytes(6).toString("hex")}.part`;
   try {
@@ -219,13 +233,13 @@ export async function receiveFile(deps: FileDeps, keyName: string | undefined, a
     if (existsSync(dest)) {
       const have = createHash("sha256").update(readFileSync(dest)).digest("hex");
       rmSync(tmp, { force: true });
-      return have === digest ? receipt(false) : say(`${slot} on ${item} already holds a different picture. It was not replaced.`);
+      return have === digest ? again() : end(`${slot} on ${item} already holds a different picture. It was not replaced.`, "not kept");
     }
     rmSync(tmp, { force: true });
     deps.log?.(`files: could not keep ${slot}: ${String((e as Error).message).slice(0, 100)}`);
-    return say("The file could not be kept on the owner's computer. Nothing was kept.");
+    return end("The file could not be kept on the owner's computer. Nothing was kept.", "not kept");
   }
   rmSync(tmp, { force: true });
   deps.log?.(`files: kept ${slot} for ${item} on key ${keyName}, ${got.body.length} bytes, from ${host}`);
-  return receipt(true);
+  return say(line(true), "kept");
 }

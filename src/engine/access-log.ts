@@ -75,8 +75,10 @@ export async function recordDelivery(store: AccessLogStore, scope: KeyScope, age
 }
 
 /** A file handed over on a key (or a refused attempt): on the record like any other call. No address, no bytes. */
-export async function recordFile(store: AccessLogStore, scope: KeyScope, agent: string, item: string, slot: string, refused: boolean): Promise<void> {
-  await writeKeyAccess(store, { key: scope.key ?? "unnamed", agent: agent || "unknown", tool: "file", action: "receive", target: short(`${item} ${slot}`.trim(), 140), outcome: refused ? "refused" : "allowed", returned: [] });
+export async function recordFile(store: AccessLogStore, scope: KeyScope, agent: string, item: string, slot: string, how: string): Promise<void> {
+  // "attempt" is written before the fetch; "kept", "duplicate" or "not kept" says how it ended. Only "kept" means a file was stored.
+  const action = how === "refused" ? "receive" : how;
+  await writeKeyAccess(store, { key: scope.key ?? "unnamed", agent: agent || "unknown", tool: "file", action, target: short(`${item} ${slot}`.trim(), 140), outcome: how === "refused" || how === "not kept" ? "refused" : "allowed", returned: how === "kept" ? [short(`${item} ${slot}`, 140)] : [] });
 }
 
 /** What goes back in place of an answer whose record could not be written. */

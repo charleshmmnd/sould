@@ -26,7 +26,8 @@ export async function keyEvents(store, env) {
         // A file hand-over on this key (see gateway/files.ts): written before anything is fetched.
         const item = typeof env.item === "string" && /^desk_item:[A-Za-z0-9_]+$/.test(env.item) ? env.item : "";
         const slot = typeof env.slot === "string" && /^[a-z0-9][a-z0-9-]{0,59}$/.test(env.slot) ? env.slot : "";
-        await recordFile(store, scope, agent, item, slot, env.outcome !== "allowed");
+        const how = ["attempt", "kept", "duplicate", "not kept"].includes(String(env.outcome)) ? String(env.outcome) : "refused";
+        await recordFile(store, scope, agent, item, slot, how);
         return { ok: true };
     }
     return { ok: false, error: "Use op feed, record or file." };

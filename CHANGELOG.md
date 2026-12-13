@@ -4,6 +4,10 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+- The file hand-over tool now tells a caller what happened without the caller reading the sentence: every answer carries a result word (`kept`, `duplicate` or `refused`), and every refusal is marked as an error. Found in the first live test, where refusals came back looking like successes to a caller that checked only the error flag. The refusal a key gets for any tool outside its scope is marked as an error too.
+- The access record now says how each hand-over ended (`attempt` before the fetch, then `kept`, `duplicate` or `not kept`), and a file is kept only after its `kept` line is written. Before, a refused duplicate and a kept file both read as allowed.
+- Every file grant and withdrawal leaves a timed line (`--file-grant-history`), so the moment access was withdrawn has an exact answer.
+
 ## [0.15.4] - 2026-12-12
 
 - New, switched off by default: an agent on an access key can hand over one PNG picture for a named place on a desk item (the `desk_file` tool, using ChatGPT's file inputs). It is offered only when the gateway is started with `SOULD_GATEWAY_FILES=1` and the key holds a separate grant made on this computer (`--grant-files 'key|desk_item:id|slot,slot'`, `--list-file-grants`, `--revoke-files`). The grant names the item and the slots and does not change the key's scope. The item must be open and addressed to the key's agent, the call is recorded before anything is fetched, the address must be HTTPS on a trusted host with no redirect, the file must be a PNG within 12 MB and match its SHA-256 if one is given, a filled slot is never replaced, and the address is never logged. Files are kept in a staging folder under the gateway's folder. Off, the gateway behaves exactly as before.

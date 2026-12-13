@@ -100,7 +100,7 @@ export async function forwardToolCall(call, agentRaw, sessionId, name, args, sco
                 await call("key.refused", { agent, scope, tool: name, args: { action: args.action, id: args.id } });
             }
             catch { /* the refusal stands either way */ }
-            return text(`This access key does not include the ${name} tool.`);
+            return { ...text(`This access key does not include the ${name} tool.`), isError: true };
         }
         // The daemon marks an answer it has written to the access record. An answer without the
         // mark (an older daemon took over, say) is not passed on.
@@ -422,6 +422,15 @@ async function main() {
         return;
     }
     // File grants: made, listed and withdrawn only from this computer's command line. They change no key's scope.
+    if (process.argv.includes("--file-grant-history")) {
+        let h = "";
+        try {
+            h = readFileSync(new FileGrants(dir).history, "utf8").trim();
+        }
+        catch { /* none yet */ }
+        console.error(h || "No file grant has been made or withdrawn.");
+        return;
+    }
     if (process.argv.includes("--list-file-grants")) {
         const g = new FileGrants(dir).list();
         console.error(g.length ? g.map((x) => `key ${x.key}, ${x.item}: ${x.slots.length} slots (${x.slots.slice(0, 4).join(", ")}${x.slots.length > 4 ? ", ..." : ""})`).join("\n") : "No file grants.");
