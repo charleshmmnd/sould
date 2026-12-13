@@ -43,6 +43,7 @@ import { handleCreateSkill } from "./tools/create-skill.js";
 import { handleGetSkillBody } from "./tools/get-skill-body.js";
 import { handleUpdateSkill } from "./tools/update-skill.js";
 import { handleDesk } from "./tools/desk.js";
+import { handleObligation } from "./tools/obligation.js";
 import { handleImportMemories } from "./tools/import-memories.js";
 import { handleResources } from "./tools/resources.js";
 import { handlePrivacy } from "./tools/privacy.js";
@@ -393,13 +394,41 @@ const TOOLS = [
         },
     },
     {
+        name: "obligation",
+        description: "Work that stays owed until a DIFFERENT agent has verified it. Open one for anything Charles or another agent asked to be repaired or done, so it survives a crash, a restart or a change of model. open = record it with the proof that will show it is done; list = what is owed (mine=true for yours); read = one with its history; claim = you (the owner) say it is done, with evidence, and a review goes to the verifier on the desk; verify = you checked another agent's claim yourself; reopen = it regressed or the claim does not hold; drop = it will not be done (needs Charles's approval). The owner can never verify its own claim, and nothing here expires.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                action: { type: "string", enum: ["open", "list", "read", "claim", "verify", "reopen", "drop"], description: "What to do" },
+                id: { type: "string", description: "For read, claim, verify, reopen, drop. The obligation id" },
+                title: { type: "string", description: "For open. One short line saying what is owed" },
+                asked: { type: "string", description: "For open. What was asked, in the asker's own words where you have them" },
+                asked_by: { type: "string", description: "For open. charles or an agent's name. Default: you. Stored as your report, not as proof" },
+                owner: { type: "string", description: "For open. The agent that will do it. Default: you" },
+                evidence_required: { type: "string", description: "For open. What proof will show it is done: a command and its result, a live page, a count" },
+                project: { type: "string", description: "For open. The project this belongs to" },
+                privacy: { type: "string", enum: ["general", "business", "personal", "family", "legal", "financial"], description: "For open. Default business. The verifier must be allowed to read this class" },
+                done: { type: "string", description: "For claim. What was done" },
+                verifier: { type: "string", description: "For claim. The other agent that will check it (for example astra). Default: whoever asked, when that is an agent" },
+                claim_id: { type: "string", description: "For verify. The claim you checked, from reading the obligation" },
+                evidence: { type: "string", description: "For claim: what you ran or read and what it showed. For verify: three lines, Checked: ..., Expected: ..., Observed: .... For reopen: what you saw that shows it is not done" },
+                note: { type: "string", description: "For verify and reopen. Optional comment" },
+                reason: { type: "string", description: "For drop. Why it will not be done" },
+                approval_id: { type: "string", description: "For drop. An approval Charles granted (owner_approval, kind drop_obligation, the same id, reason and revision)" },
+                status: { type: "string", description: "For list. open, reopened, claimed_done, verified, dropped or all. Default: everything still owed" },
+                mine: { type: "boolean", description: "For list. Only the ones you own" },
+            },
+            required: ["action"],
+        },
+    },
+    {
         name: "owner_approval",
         description: "Ask Charles to approve one exact action, or see what is waiting. A flag or a quote saying he approved is not an approval: he reads the exact content on the owner page and answers with a passphrase only he has. request = ask (nothing is approved by asking); status = one request; list = requests by status. Kinds: confirm_memory (text), replace_belief (old_text, new_text), privacy_apply (classes), desk_decision (id, resolution). When he has approved, pass the approval_id to the tool that does the action. It fits only the content he approved, and only once.",
         inputSchema: {
             type: "object",
             properties: {
                 action: { type: "string", enum: ["request", "status", "list"], description: "request, status or list" },
-                kind: { type: "string", enum: ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "issue_key"], description: "For request: what he is asked to approve. issue_key = a revocable access key for an outside agent that reads only the memories and desk items named on it" },
+                kind: { type: "string", enum: ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "issue_key", "drop_obligation"], description: "For request: what he is asked to approve. issue_key = a revocable access key for an outside agent that reads only the memories and desk items named on it" },
                 name: { type: "string", description: "For issue_key: a short name for the key" },
                 agent: { type: "string", description: "For issue_key: the agent name the key writes under, for example astra" },
                 memories: { type: "array", items: { type: "string" }, description: "For issue_key: the memory ids the key may read" },
@@ -409,8 +438,10 @@ const TOOLS = [
                 old_text: { type: "string", description: "For replace_belief" },
                 new_text: { type: "string", description: "For replace_belief" },
                 classes: { type: "array", items: { type: "string" }, description: "For privacy_apply" },
-                id: { type: "string", description: "For desk_decision: the desk item. For status: the approval id" },
+                id: { type: "string", description: "For desk_decision: the desk item. For drop_obligation: the obligation. For status: the approval id" },
                 resolution: { type: "string", description: "For desk_decision: what closing it will say" },
+                reason: { type: "string", description: "For drop_obligation: why it will not be done" },
+                revision: { type: "number", description: "For drop_obligation: the obligation's revision now, from reading it" },
                 note: { type: "string", description: "For request: one or two sentences on why you are asking. Shown to him as your words" },
                 status: { type: "string", description: "For list: pending, granted, denied, used or all. Default pending" },
             },
@@ -530,6 +561,8 @@ async function handleToolCall(name, args) {
                 return await handleImportMemories(globalState, session, args);
             case "desk":
                 return await handleDesk(globalState, session, args);
+            case "obligation":
+                return await handleObligation(globalState, session, args);
             case "privacy":
                 return await handlePrivacy(globalState, session, args);
             case "owner_approval":

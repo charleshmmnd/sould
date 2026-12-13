@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { LOCAL_AGENTS, KEY_SCOPE_MAX, cleanScope } from "./access.js";
 export class OwnerError extends Error {
 }
-export const APPROVAL_KINDS = ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "connect_app", "issue_key"];
+export const APPROVAL_KINDS = ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "connect_app", "issue_key", "drop_obligation"];
 /** A request nobody answered, and a grant nobody used, both lapse after this long. */
 export const APPROVAL_TTL_MS = 48 * 3600_000;
 export const PASSPHRASE_MIN = 10;
@@ -63,6 +63,12 @@ export function actionContent(kind, args) {
             if (!/^desk_item:[a-zA-Z0-9_]+$/.test(id) || resolution.length < 5)
                 throw new OwnerError(`desk_decision needs "id" (a desk item) and "resolution"`);
             return { id, resolution };
+        }
+        case "drop_obligation": {
+            const id = clean(args.id, 80), reason = clean(args.reason, 4000), revision = Number(args.revision);
+            if (!/^obligation:[a-zA-Z0-9_]+$/.test(id) || reason.length < 5 || !Number.isInteger(revision) || revision < 1)
+                throw new OwnerError(`drop_obligation needs "id" (an obligation), "reason", and "revision" (the obligation's revision now, from reading it)`);
+            return { id, reason, revision };
         }
         case "connect_app": {
             const app = clean(args.app, 200), agent = clean(args.agent, 80);
@@ -104,6 +110,7 @@ export function describe(kind, c) {
         case "privacy_apply": return `Write the suggested privacy class onto every unclassified memory in: ${c.classes.join(", ")}. This decides what agents outside this machine may read.`;
         case "desk_decision": return `Close desk item ${c.id} as decided by you:\n${c.resolution}`;
         case "issue_key": return `Issue an access key named "${c.name}" for the agent "${c.agent}".\nIt can read only these memories: ${c.memories.join(", ") || "none"}\nIt can list, read and reply on only these desk items: ${c.desk.join(", ") || "none"}\n${c.standing === true ? `It is a standing key. It can also list, read and reply on any desk item addressed to "${c.agent}", now or later, and read a memory attached to such an item while the item is open, the attachment has not been withdrawn, and the memory's privacy class is one "${c.agent}" may read.\nIt cannot post or close desk items, approve anything, deploy, spend, or save, change or replace any memory. Every call it makes is recorded.\n` : ""}It cannot search, save, replace or see anything else. It works until you revoke it.`;
+        case "drop_obligation": return `Drop obligation ${c.id} as it stands at revision ${c.revision}: it will not be done and will stop being owed.\nReason given: ${c.reason}`;
         case "connect_app": return `Let the app "${c.app}" read and write the shared memory as the agent "${c.agent}".`;
     }
 }

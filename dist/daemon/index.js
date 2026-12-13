@@ -49,6 +49,8 @@ import { handleSupersede } from "../tools/supersede.js";
 import { handleRecordRetrievalFeedback } from "../tools/record-retrieval-feedback.js";
 import { handleRecordFinding } from "../tools/record-finding.js";
 import { handleDesk } from "../tools/desk.js";
+import { handleObligation } from "../tools/obligation.js";
+import { centerSnapshot } from "../engine/center.js";
 import { handleImportMemories } from "../tools/import-memories.js";
 import { accessFor, RESTRICTED_AGENT_TOOLS, cleanScope } from "../engine/access.js";
 import { scopedCall, recordRefused } from "../engine/access-log.js";
@@ -1116,6 +1118,7 @@ async function main() {
     server.register("tool.recordRetrievalFeedback", wrapToolHandler(handleRecordRetrievalFeedback, "record_retrieval_feedback"));
     server.register("tool.recordFinding", wrapToolHandler(handleRecordFinding, "record_finding"));
     server.register("tool.desk", wrapToolHandler(handleDesk, "desk"));
+    server.register("tool.obligation", wrapToolHandler(handleObligation, "obligation"));
     server.register("tool.importMemories", wrapToolHandler(handleImportMemories, "import_memories"));
     server.register("tool.resources", wrapToolHandler(handleResources, "resources"));
     server.register("tool.privacy", wrapToolHandler(handlePrivacy, "privacy"));
@@ -1259,6 +1262,20 @@ async function main() {
             if (!(err instanceof SealedError))
                 log.error("sealed note call failed", { err });
             return { ok: false, error: err instanceof SealedError ? err.message : "Something went wrong. Nothing was saved." };
+        }
+    });
+    // The Command Center's reading (from the gateway). Details only when the gateway says the
+    // owner's session is open; the gateway serves the page on this computer only.
+    server.register("center.snapshot", async (params) => {
+        try {
+            if (!globalState)
+                throw new Error("the daemon is still starting");
+            const p = (params ?? {});
+            return { ok: true, version: DAEMON_VERSION, snapshot: await centerSnapshot(globalState.store, { detail: p.detail === true }) };
+        }
+        catch (err) {
+            log.error("center snapshot failed", { err });
+            return { ok: false, error: err.message };
         }
     });
     // The owner page's calls (from the gateway). Each one that reads or changes anything carries

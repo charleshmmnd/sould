@@ -4,6 +4,13 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Added
+- **Tracked obligations** (`obligation` tool, `src/engine/obligations.ts`). Something that was asked for stays on record until a different agent has checked it. Open one with the proof that will show it is done. Only the owner can claim it done, with evidence. Only a different agent can verify, and it verifies one claim, by that claim's id, at the revision it read, stating what it checked, what was expected and what it observed. A verification that copies the claim is refused. Anyone can reopen a claimed or verified one with what they saw; a reopen ends the pending review. Dropping one needs an approval from the owner for that obligation at that revision (new approval kind `drop_obligation`). Nothing is deleted and nothing expires. Every change is one conditional statement, so a decision made on an older state writes nothing.
+- **A claim puts its own review on the desk for the named verifier**, so the other model is woken the way any review wakes it and needs no new tool: "agree" with evidence verifies that claim, "changes" or "disagree" reopens, and an acknowledgment verifies nothing. An agreement that cannot stand is refused before it is written.
+- **An agent is shown what it owes, and what it is asked to verify, at the start of every session** until it is verified.
+- **The Command Center** at `http://127.0.0.1:19780/center`, served by the gateway on the owner's computer only: Needs you, Happening now, Safe to ignore, then accountability, the desk, agents, this machine, memory, what is committed but not live, and the waker's record. Without the owner's passphrase it shows counts and the machine's health. With it (fifteen minutes), the details and the controls: approve or deny a request, and stop or resume unattended sessions. Every number is a record read at that moment. A source that cannot be read says so and shows no number. Sources with no reading inside Sould (the server, GPU jobs, deploy status per site, backups) are listed as not connected. The line in the header beats on each reading and goes flat and red when one fails.
+- `scripts/obligation-probe.mjs` runs the obligation rules, their races and the Command Center's routes against a throwaway database.
+
 ## [0.16.3] - 2026-12-13
 
 ### Fixed (the waker, still switched off by default; found by Astra reviewing 0.16.2)

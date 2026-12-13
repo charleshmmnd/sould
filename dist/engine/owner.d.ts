@@ -24,7 +24,7 @@ export interface OwnerStore {
 }
 export declare class OwnerError extends Error {
 }
-export declare const APPROVAL_KINDS: readonly ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "connect_app", "issue_key"];
+export declare const APPROVAL_KINDS: readonly ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "connect_app", "issue_key", "drop_obligation"];
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 export type ApprovalStatus = "pending" | "granted" | "denied" | "used";
 /** A request nobody answered, and a grant nobody used, both lapse after this long. */

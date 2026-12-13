@@ -60,6 +60,7 @@ export interface GatewayOpts {
     events?: EventHub;
     modern?: boolean;
     files?: FileDeps;
+    dir?: string;
 }
 /** What the file hand-over needs from the running gateway: its grants, the real download, and the daemon for the item check and the record. */
 export declare function makeFileDeps(dir: string, call: DaemonCall, get?: import("./files.js").FileGet): FileDeps;
@@ -67,4 +68,10 @@ export declare function makeFileDeps(dir: string, call: DaemonCall, get?: import
 export declare function makeEventHub(dir: string, auth: GatewayAuth, call: DaemonCall, post?: WebhookPost): EventHub;
 /** The method names in a request body, for the log. Anything that is not a plain method name is shown as "?". */
 export declare function requestMethods(body: unknown): string;
+/**
+ * What the gateway itself knows for the Command Center: its own version, whether the waker is
+ * switched on and holding, and (with the owner's session) the waker's record and the list of
+ * work committed but not live. Read from files on this computer at the moment of asking.
+ */
+export declare function centerLocal(dir: string | undefined, detail: boolean, daemonVersion: string, env?: NodeJS.ProcessEnv, now?: number): Record<string, unknown>;
 export declare function buildApp(opts: GatewayOpts): Express;

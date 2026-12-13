@@ -617,6 +617,89 @@ export declare const MCP_TOOLS: readonly [{
         readonly required: readonly ["action"];
     };
 }, {
+    readonly name: "obligation";
+    readonly description: "Work that stays owed until a DIFFERENT agent has verified it. Open one for anything Charles or another agent asked to be repaired or done, so it survives a crash, a restart or a change of model. open = record it with the proof that will show it is done; list = what is owed (mine=true for yours); read = one with its history; claim = you (the owner) say it is done, with evidence, and a review goes to the verifier on the desk; verify = you checked another agent's claim yourself; reopen = it regressed or the claim does not hold; drop = it will not be done (needs Charles's approval). The owner can never verify its own claim, and nothing here expires.";
+    readonly inputSchema: {
+        readonly type: "object";
+        readonly properties: {
+            readonly action: {
+                readonly type: "string";
+                readonly enum: readonly ["open", "list", "read", "claim", "verify", "reopen", "drop"];
+                readonly description: "What to do";
+            };
+            readonly id: {
+                readonly type: "string";
+                readonly description: "For read, claim, verify, reopen, drop. The obligation id";
+            };
+            readonly title: {
+                readonly type: "string";
+                readonly description: "For open. One short line saying what is owed";
+            };
+            readonly asked: {
+                readonly type: "string";
+                readonly description: "For open. What was asked, in the asker's own words where you have them";
+            };
+            readonly asked_by: {
+                readonly type: "string";
+                readonly description: "For open. charles or an agent's name. Default: you. Stored as your report, not as proof";
+            };
+            readonly owner: {
+                readonly type: "string";
+                readonly description: "For open. The agent that will do it. Default: you";
+            };
+            readonly evidence_required: {
+                readonly type: "string";
+                readonly description: "For open. What proof will show it is done: a command and its result, a live page, a count";
+            };
+            readonly project: {
+                readonly type: "string";
+                readonly description: "For open. The project this belongs to";
+            };
+            readonly privacy: {
+                readonly type: "string";
+                readonly enum: readonly ["general", "business", "personal", "family", "legal", "financial"];
+                readonly description: "For open. Default business. The verifier must be allowed to read this class";
+            };
+            readonly done: {
+                readonly type: "string";
+                readonly description: "For claim. What was done";
+            };
+            readonly verifier: {
+                readonly type: "string";
+                readonly description: "For claim. The other agent that will check it (for example astra). Default: whoever asked, when that is an agent";
+            };
+            readonly claim_id: {
+                readonly type: "string";
+                readonly description: "For verify. The claim you checked, from reading the obligation";
+            };
+            readonly evidence: {
+                readonly type: "string";
+                readonly description: "For claim: what you ran or read and what it showed. For verify: three lines, Checked: ..., Expected: ..., Observed: .... For reopen: what you saw that shows it is not done";
+            };
+            readonly note: {
+                readonly type: "string";
+                readonly description: "For verify and reopen. Optional comment";
+            };
+            readonly reason: {
+                readonly type: "string";
+                readonly description: "For drop. Why it will not be done";
+            };
+            readonly approval_id: {
+                readonly type: "string";
+                readonly description: "For drop. An approval Charles granted (owner_approval, kind drop_obligation, the same id, reason and revision)";
+            };
+            readonly status: {
+                readonly type: "string";
+                readonly description: "For list. open, reopened, claimed_done, verified, dropped or all. Default: everything still owed";
+            };
+            readonly mine: {
+                readonly type: "boolean";
+                readonly description: "For list. Only the ones you own";
+            };
+        };
+        readonly required: readonly ["action"];
+    };
+}, {
     readonly name: "owner_approval";
     readonly description: "Ask Charles to approve one exact action, or see what is waiting. A flag or a quote saying he approved is not an approval: he reads the exact content on the owner page and answers with a passphrase only he has. request = ask (nothing is approved by asking); status = one request; list = requests by status. Kinds: confirm_memory (text), replace_belief (old_text, new_text), privacy_apply (classes), desk_decision (id, resolution). When he has approved, pass the approval_id to the tool that does the action. It fits only the content he approved, and only once.";
     readonly inputSchema: {
@@ -629,7 +712,7 @@ export declare const MCP_TOOLS: readonly [{
             };
             readonly kind: {
                 readonly type: "string";
-                readonly enum: readonly ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "issue_key"];
+                readonly enum: readonly ["confirm_memory", "replace_belief", "privacy_apply", "desk_decision", "issue_key", "drop_obligation"];
                 readonly description: "For request: what he is asked to approve. issue_key = a revocable access key for an outside agent that reads only the memories and desk items named on it";
             };
             readonly name: {
@@ -679,11 +762,19 @@ export declare const MCP_TOOLS: readonly [{
             };
             readonly id: {
                 readonly type: "string";
-                readonly description: "For desk_decision: the desk item. For status: the approval id";
+                readonly description: "For desk_decision: the desk item. For drop_obligation: the obligation. For status: the approval id";
             };
             readonly resolution: {
                 readonly type: "string";
                 readonly description: "For desk_decision: what closing it will say";
+            };
+            readonly reason: {
+                readonly type: "string";
+                readonly description: "For drop_obligation: why it will not be done";
+            };
+            readonly revision: {
+                readonly type: "number";
+                readonly description: "For drop_obligation: the obligation's revision now, from reading it";
             };
             readonly note: {
                 readonly type: "string";

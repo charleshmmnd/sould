@@ -234,6 +234,12 @@ DEFINE INDEX IF NOT EXISTS key_access_key ON key_access FIELDS key;
 
 -- 1.0: sealed notes (src/engine/sealed.ts). Deliberately not in `memory`: no embedding, no index,
 -- and nothing that searches or briefs reads this table.
+-- Tracked obligations (1.0): owed until a different agent verifies. Never deleted.
+DEFINE TABLE IF NOT EXISTS obligation SCHEMALESS;
+DEFINE FIELD IF NOT EXISTS created_at ON obligation TYPE datetime DEFAULT time::now();
+DEFINE FIELD IF NOT EXISTS updated_at ON obligation TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS obligation_status ON obligation FIELDS status;
+
 -- The waker's stop switch and generation (one row, wake_state:main). Read inside the unattended reply statement.
 DEFINE TABLE IF NOT EXISTS wake_state SCHEMALESS;
 

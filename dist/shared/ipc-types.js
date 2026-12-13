@@ -74,6 +74,7 @@ export const IPC_METHODS = [
     "tool.createSkill",
     "tool.getSkillBody",
     "tool.desk",
+    "tool.obligation",
     "tool.importMemories",
     "tool.resources",
     "tool.privacy",
@@ -87,6 +88,7 @@ export const IPC_METHODS = [
     "wake.reply",
     "wake.state",
     "wake.stop",
+    "center.snapshot",
     "tool.updateSkill",
     // ── Claude Code hook handlers (mirror src/hook-handlers/*.ts) ──
     "hook.sessionStart",

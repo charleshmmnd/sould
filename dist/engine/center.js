@@ -1,0 +1,198 @@
+/**
+ * The Command Center's reading of the system (Sould 1.0).
+ *
+ * One call gathers what the page shows, from records only. Each source is read by itself and
+ * answers with its own state: a source that could not be read says so and carries no numbers,
+ * so an outage is never drawn as "nothing pending". Nothing here is estimated, and nothing is
+ * a percentage of progress.
+ *
+ * Two depths. Without the owner's session: counts and the machine's health, nothing that
+ * quotes a title, a request or evidence. With it: the details.
+ *
+ * It reads. It changes nothing.
+ */
+import { DESK_MAX_ROUNDS } from "./desk.js";
+import { OBLIGATION_OWED, UNVERIFIED_ALERT_MS, askedBy, unverifiedSince } from "./obligations.js";
+import { readMachine } from "./resources.js";
+const iso = (v) => {
+    const s = v instanceof Date ? v.toISOString() : String(v ?? "");
+    return /^\d{4}-\d{2}-\d{2}T/.test(s) ? s : "";
+};
+const cut = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+async function source(run) {
+    const at = new Date().toISOString();
+    try {
+        return { ok: true, at, ...(await run()) };
+    }
+    catch (e) {
+        return { ok: false, at, error: cut(e?.message ?? e, 200) || "could not be read" };
+    }
+}
+function deskRow(i) {
+    const last = i.replies.length ? i.replies[i.replies.length - 1] : undefined;
+    const lastBy = last ? String(last.author ?? "") : i.author;
+    // Whose move it is: Charles when it waits for him; otherwise the side that did not write last.
+    const turn = i.status === "needs_charles" ? "charles" : i.status === "agreed" ? i.author : lastBy === i.author ? (i.to || "anyone") : i.author;
+    return {
+        id: i.id, kind: i.kind, title: cut(i.title, 160), status: i.status, author: i.author, to: i.to ?? "", rounds: Number(i.rounds ?? 0),
+        replies: i.replies.length, lastBy, turn, updated: iso(i.updated_at), obligation: typeof i.obligation === "string" ? i.obligation : undefined,
+    };
+}
+function obligationRow(o, now) {
+    const since = unverifiedSince(o);
+    const last = o.history[o.history.length - 1];
+    return {
+        id: o.id, title: cut(o.title, 160), status: o.status, owner: o.owner, askedBy: askedBy(o), verifier: o.verifier ?? "", revision: o.revision,
+        updated: iso(o.updated_at), unverifiedSince: since ? new Date(since).toISOString() : "", overdue: o.status === "claimed_done" && since > 0 && now - since >= UNVERIFIED_ALERT_MS,
+        last: last ? { what: last.what, by: last.by, at: last.at, evidence: cut(last.evidence ?? last.note ?? "", 400) } : undefined,
+        review: o.review_item,
+    };
+}
+const DAY = 24 * 3600_000;
+export async function centerSnapshot(store, opts = {}) {
+    const detail = opts.detail === true;
+    const now = opts.now ?? Date.now();
+    const rows = (sql, bind) => {
+        if (!store.isAvailable())
+            throw new Error("the memory database is not reachable");
+        return store.queryFirst(sql, bind);
+    };
+    const deskItems = [];
+    const owedAll = [];
+    const approvals = await source(async () => {
+        const list = await rows(`SELECT * FROM owner_approval WHERE status = 'pending' ORDER BY created_at DESC LIMIT 50`);
+        const live = list.filter((a) => Number(a.expires_at ?? 0) === 0 || Number(a.expires_at) > now);
+        return {
+            pending: live.length,
+            ...(detail ? { rows: live.map((a) => ({ id: String(a.id), kind: String(a.kind ?? ""), shown: cut(a.shown, 1200), note: cut(a.note, 400), by: String(a.requested_by ?? ""), asked: iso(a.created_at) })) } : {}),
+        };
+    });
+    const desk = await source(async () => {
+        const list = (await rows(`SELECT * FROM desk_item WHERE status != 'closed' ORDER BY updated_at DESC LIMIT 100`))
+            .map((r) => ({ ...r, id: String(r.id), replies: Array.isArray(r.replies) ? r.replies : [], rounds: Number(r.rounds ?? 0) }));
+        deskItems.push(...list);
+        const closed = detail ? (await rows(`SELECT * FROM desk_item WHERE status = 'closed' AND updated_at > $since ORDER BY updated_at DESC LIMIT 20`, { since: new Date(now - DAY) }))
+            .map((r) => deskRow({ ...r, id: String(r.id), replies: Array.isArray(r.replies) ? r.replies : [], obligation: r.obligation })) : [];
+        const live = list.filter((i) => i.status !== "agreed");
+        // A review that belongs to an obligation is counted with the obligation, not twice, and its
+        // closing (a reopen closes it) is not something settled.
+        const own = (i) => typeof i.obligation !== "string";
+        return {
+            open: live.length,
+            plain: live.filter(own).length,
+            needsCharles: list.filter((i) => i.status === "needs_charles").length,
+            reviews: live.filter((i) => i.kind === "review").length,
+            disputed: live.filter((i) => i.kind === "review" && Number(i.rounds) > 0).length,
+            agreed: list.filter((i) => i.status === "agreed" && own(i)).length,
+            ...(detail ? { rows: live.map(deskRow), done: [...list.filter((i) => i.status === "agreed" && own(i)).map(deskRow), ...closed.filter((r) => !r.obligation)] } : {}),
+        };
+    });
+    const obligations = await source(async () => {
+        const list = (await rows(`SELECT * FROM obligation ORDER BY updated_at DESC LIMIT 300`)).map((r) => {
+            const history = Array.isArray(r.history) ? r.history : [];
+            return { ...r, id: String(r.id), history, revision: history.length, privacy: String(r.privacy ?? "business") };
+        });
+        const owed = list.filter((o) => OBLIGATION_OWED.includes(o.status));
+        owedAll.push(...owed);
+        const all = owed.map((o) => obligationRow(o, now));
+        return {
+            owed: owed.length,
+            open: owed.filter((o) => o.status === "open").length,
+            reopened: owed.filter((o) => o.status === "reopened").length,
+            claimed: owed.filter((o) => o.status === "claimed_done").length,
+            overdue: all.filter((o) => o.overdue).length,
+            verified: list.filter((o) => o.status === "verified").length,
+            dropped: list.filter((o) => o.status === "dropped").length,
+            ...(detail ? { rows: all, done: list.filter((o) => o.status === "verified").slice(0, 20).map((o) => obligationRow(o, now)) } : {}),
+        };
+    });
+    const agents = await source(async () => {
+        const keyCalls = await rows(`SELECT agent, at FROM key_access ORDER BY at DESC LIMIT 200`).catch(() => []);
+        const names = new Set();
+        for (const i of deskItems) {
+            names.add(i.author);
+            if (i.to)
+                names.add(i.to);
+            for (const r of i.replies)
+                names.add(String(r.author ?? ""));
+        }
+        for (const o of owedAll) {
+            names.add(o.owner);
+            if (o.verifier)
+                names.add(o.verifier);
+        }
+        names.delete("");
+        names.delete("charles");
+        const out = [...names].sort().map((agent) => {
+            let lastWrite = "";
+            for (const i of deskItems) {
+                if (i.author === agent && iso(i.created_at) > lastWrite)
+                    lastWrite = iso(i.created_at);
+                for (const r of i.replies)
+                    if (r.author === agent && String(r.at ?? "") > lastWrite)
+                        lastWrite = String(r.at);
+            }
+            return {
+                agent, lastDeskWrite: lastWrite,
+                openForIt: deskItems.filter((i) => i.status !== "agreed" && i.status !== "needs_charles" && deskRow(i).turn === agent).length,
+                owes: owedAll.filter((o) => o.owner === agent && o.status !== "claimed_done").length,
+                toVerify: owedAll.filter((o) => o.status === "claimed_done" && o.verifier === agent).length,
+                lastKeyCall: iso(keyCalls.find((k) => k.agent === agent)?.at),
+            };
+        });
+        return { rows: out };
+    });
+    const memory = await source(async () => {
+        const by = await rows(`SELECT author, count() AS n FROM memory WHERE active != false GROUP BY author`);
+        const byAuthor = by.map((r) => ({ author: String(r.author ?? "") || "not recorded", n: Number(r.n ?? 0) })).sort((a, b) => b.n - a.n).slice(0, 8);
+        const disputed = await rows(`SELECT count() AS n FROM memory WHERE verify_status = 'disputed' AND active != false GROUP ALL`);
+        const corrections = await rows(`SELECT count() AS n FROM memory WHERE category = 'correction' AND created_at > $since GROUP ALL`, { since: new Date(now - 7 * DAY) });
+        return { total: by.reduce((a, r) => a + Number(r.n ?? 0), 0), byAuthor, disputed: Number(disputed[0]?.n ?? 0), corrections7d: Number(corrections[0]?.n ?? 0) };
+    });
+    const waker = await source(async () => {
+        const st = await rows(`SELECT stopped, generation FROM wake_state:main`);
+        return { stopped: st[0]?.stopped === true, generation: Number(st[0]?.generation ?? 0) };
+    });
+    const machine = await source(async () => ({ reading: (opts.machine ?? readMachine)() }));
+    // What needs Charles. Built from the readings above; a source that failed adds its own line.
+    const needs = [];
+    const failed = [["approvals", approvals], ["the desk", desk], ["obligations", obligations], ["the waker's switch", waker], ["the machine", machine]];
+    for (const [name, s] of failed)
+        if (!s.ok)
+            needs.push({ kind: "machine", text: `${name} could not be read: ${s.error}`, next: "Nothing is known about it right now. This is not the same as nothing pending." });
+    if (approvals.ok) {
+        if (detail)
+            for (const a of approvals.rows ?? [])
+                needs.push({ kind: "approval", id: a.id, text: a.shown, since: a.asked, next: `Approve or deny (asked by ${a.by})` });
+        else if (approvals.pending)
+            needs.push({ kind: "approval", text: `${approvals.pending} approval ${approvals.pending === 1 ? "request" : "requests"} waiting`, next: "Unlock to read and answer" });
+    }
+    if (desk.ok) {
+        const waiting = deskItems.filter((i) => i.status === "needs_charles");
+        if (detail)
+            for (const i of waiting)
+                needs.push({ kind: "desk", id: i.id, text: `"${cut(i.title, 160)}" went ${DESK_MAX_ROUNDS} rounds between ${i.author} and ${i.to || "the other agent"} without agreement`, since: iso(i.updated_at), next: "Read both positions and decide" });
+        else if (waiting.length)
+            needs.push({ kind: "desk", text: `${waiting.length} desk ${waiting.length === 1 ? "item waits" : "items wait"} for your decision`, next: "Unlock to read" });
+    }
+    if (obligations.ok) {
+        const late = owedAll.map((o) => obligationRow(o, now)).filter((o) => o.overdue);
+        if (detail)
+            for (const o of late)
+                needs.push({ kind: "obligation", id: o.id, text: `"${o.title}": ${o.owner} claimed it done and ${o.verifier || "nobody"} has not verified it`, since: o.unverifiedSince, next: `Ask ${o.verifier || "another agent"} to check it, or check it yourself` });
+        else if (late.length)
+            needs.push({ kind: "obligation", text: `${late.length} ${late.length === 1 ? "claim has" : "claims have"} stood unverified for more than 3 days`, next: "Unlock to read" });
+    }
+    if (machine.ok)
+        for (const w of machine.reading.warnings)
+            needs.push({ kind: "machine", text: w, next: "Free space or stop a job before the next large write" });
+    return {
+        at: new Date(now).toISOString(), detail, approvals, desk, obligations, agents, memory, waker, machine, needs,
+        notConnected: [
+            "The server (VPS): disk, memory and load are read only on the server itself",
+            "Local GPU and recording jobs",
+            "Deploy status per site (what is live against what is committed)",
+            "Last backup and last verified restore",
+        ],
+    };
+}

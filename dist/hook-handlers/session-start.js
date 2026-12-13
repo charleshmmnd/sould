@@ -20,6 +20,7 @@ import { runBootstrapMaintenance } from "../engine/maintenance.js";
 import { checkStageTransition } from "../engine/soul.js";
 import { countActionablePendingWork } from "../tools/pending-work.js";
 import { findDueRoutines, formatRoutineContext } from "../engine/skills.js";
+import { formatObligationContext, obligationList } from "../engine/obligations.js";
 import { enforceInlineCeiling, resolveHookInlineMaxChars } from "../engine/inline-budget.js";
 import { ensureSessionPillars } from "../engine/session-pillars.js";
 export async function handleSessionStart(state, payload) {
@@ -175,6 +176,20 @@ export async function handleSessionStart(state, payload) {
             routinesNote = formatRoutineContext(due);
             session._routinesNote = routinesNote;
             log.info(`[routines] ${due.length} due at session start: ${due.map((r) => r.name).join(", ")}`);
+        }
+    }
+    // Obligations (1.0): what this agent still owes, and what it is asked to verify. Shown at
+    // every session start until a different agent has verified it, and on the first prompt too.
+    if (store.isAvailable() && session.agent && session.agent !== "unknown") {
+        try {
+            const owed = formatObligationContext(session.agent, await obligationList(store, {}));
+            if (owed) {
+                routinesNote = routinesNote ? `${owed}\n\n${routinesNote}` : owed;
+                session._routinesNote = routinesNote;
+            }
+        }
+        catch (e) {
+            swallow("sessionStart:obligations", e);
         }
     }
     // Short, actionable blocks first: the harness persists a long payload to a

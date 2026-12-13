@@ -61,6 +61,8 @@ import { handleSupersede } from "../tools/supersede.js";
 import { handleRecordRetrievalFeedback } from "../tools/record-retrieval-feedback.js";
 import { handleRecordFinding } from "../tools/record-finding.js";
 import { handleDesk } from "../tools/desk.js";
+import { handleObligation } from "../tools/obligation.js";
+import { centerSnapshot } from "../engine/center.js";
 import { handleImportMemories } from "../tools/import-memories.js";
 import { accessFor, RESTRICTED_AGENT_TOOLS, cleanScope, SCOPED_KEY_TOOLS } from "../engine/access.js";
 import { scopedCall, recordRefused, type AccessLogStore } from "../engine/access-log.js";
@@ -1118,6 +1120,7 @@ async function main(): Promise<void> {
   server.register("tool.recordRetrievalFeedback", wrapToolHandler(handleRecordRetrievalFeedback, "record_retrieval_feedback"));
   server.register("tool.recordFinding", wrapToolHandler(handleRecordFinding, "record_finding"));
   server.register("tool.desk", wrapToolHandler(handleDesk, "desk"));
+  server.register("tool.obligation", wrapToolHandler(handleObligation, "obligation"));
   server.register("tool.importMemories", wrapToolHandler(handleImportMemories, "import_memories"));
   server.register("tool.resources", wrapToolHandler(handleResources, "resources"));
   server.register("tool.privacy", wrapToolHandler(handlePrivacy, "privacy"));
@@ -1227,6 +1230,19 @@ async function main(): Promise<void> {
       return { ok: false, error: err instanceof SealedError ? err.message : "Something went wrong. Nothing was saved." };
     }
   });
+  // The Command Center's reading (from the gateway). Details only when the gateway says the
+  // owner's session is open; the gateway serves the page on this computer only.
+  server.register("center.snapshot", async (params: unknown) => {
+    try {
+      if (!globalState) throw new Error("the daemon is still starting");
+      const p = (params ?? {}) as Record<string, unknown>;
+      return { ok: true, version: DAEMON_VERSION, snapshot: await centerSnapshot(globalState.store as unknown as DeskStore, { detail: p.detail === true }) };
+    } catch (err) {
+      log.error("center snapshot failed", { err });
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+
   // The owner page's calls (from the gateway). Each one that reads or changes anything carries
   // the owner's passphrase and is checked in src/tools/owner.ts.
   server.register("owner.page", async (params: unknown) => {

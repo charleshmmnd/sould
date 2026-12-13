@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+// Runs the obligation rules and their races against a throwaway database (surrealkv, in a
+// temporary folder, its own port): the real store class, the real obligation and desk code,
+// the real statements. Nothing here touches the owner's memory, desk or obligations.
+//   npm run build && node scripts/obligation-probe.mjs
+import { spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { tmpdir, homedir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const at = (p) => import(join(root, "dist", p));
+const { SurrealStore } = await at("engine/surreal.js");
+const { deskRead, deskReply, deskFeed } = await at("engine/desk.js");
+const O = await at("engine/obligations.js");
+const { centerSnapshot } = await at("engine/center.js");
+const { buildApp } = await at("gateway/index.js");
+const { GatewayAuth } = await at("gateway/auth.js");
+const DASHES = new RegExp("[" + String.fromCharCode(8211, 8212) + "]");
+
+const BIN = process.env.SURREAL_BIN || join(homedir(), ".sould/cache/surreal-3.1.4/surreal");
+if (!existsSync(BIN)) { console.error(`no surreal binary at ${BIN} (set SURREAL_BIN)`); process.exit(2); }
+const DBPORT = 19796;
+const dir = mkdtempSync(join(tmpdir(), "sould-obligation-probe-"));
+const db = spawn(BIN, ["start", `surrealkv:${join(dir, "data")}`, "--bind", `127.0.0.1:${DBPORT}`, "--user", "probe", "--pass", "probe", "--log", "error"], { stdio: "ignore" });
+let failed = 0;
+const check = (name, ok, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  (" + String(detail).slice(0, 200) + ")" : ""}`); if (!ok) failed++; };
+const ME = { agent: "claude-code" }, ASTRA = { agent: "astra" }, CODEX = { agent: "codex" };
+const why = async (p) => { try { await p; return ""; } catch (e) { return String(e.message); } };
+const GOOD = "Checked: curl of the live page as a visitor.\nExpected: status 200 and the new price 19.99 in the page.\nObserved: status 200, the page shows 19.99 once.";
+const CLAIM = { done: "Changed the price in the template and published the page.", evidence: "curl https://example.test/p returned 200 and grep -c 19.99 gave 1" };
+
+try {
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${DBPORT}/health`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 200)); }
+  const store = new SurrealStore({ url: `ws://127.0.0.1:${DBPORT}/rpc`, httpUrl: `http://127.0.0.1:${DBPORT}`, user: "probe", pass: "probe", ns: "probe", db: "probe" }, { skipSupervisorRegister: true });
+  await store.initialize();
+  const open = (title, extra = {}) => O.obligationOpen(store, ME, { title, asked: "Fix the price on the product page, it shows the old one.", asked_by: "astra", evidence_required: "The live page shows 19.99 and returns 200.", ...extra });
+  const read = (id) => O.obligationRead(store, { id });
+
+  // 1. The plain path, through the desk, as Astra would do it with a desk-only key.
+  let o = await open("plain path");
+  check("opened: owed, revision 1, asked by astra as reported", o.status === "open" && o.revision === 1 && o.asked_by === "astra" && o.recorded_by === "claude-code");
+  check("somebody else cannot claim it", /only its owner/.test(await why(O.obligationClaim(store, ASTRA, { id: o.id, ...CLAIM }))));
+  check("a claim without evidence is not recorded", /evidence/.test(await why(O.obligationClaim(store, ME, { id: o.id, done: CLAIM.done, evidence: "done" }))) && (await read(o.id)).status === "open");
+  let c = await O.obligationClaim(store, ME, { id: o.id, ...CLAIM });
+  check("claimed: a review for astra is on the desk, tied to the obligation and the claim", c.obligation.status === "claimed_done" && c.review.to === "astra" && c.review.kind === "review" && (await deskRead(store, { id: c.review.id })).claim_id === c.obligation.claim_id);
+  check("the review is in astra's feed (the durable inbox a key reads)", (await deskFeed(store, "astra")).some((i) => i.id === c.review.id));
+  check("the owner cannot verify its own claim, by the tool", /never by its owner/.test(await why(O.obligationVerify(store, ME, { id: o.id, claim_id: c.obligation.claim_id, evidence: GOOD }))));
+  check("the owner cannot verify by agreeing on the desk", /own obligation/.test(await O.obligationReplyProblem(store, ME, await deskRead(store, { id: c.review.id }), { verdict: "agree", evidence: GOOD })));
+  let rv = await deskRead(store, { id: c.review.id });
+  check("an agreement that repeats the claim is refused before it is written", /Checked|repeats/.test(await O.obligationReplyProblem(store, ASTRA, rv, { verdict: "agree", evidence: CLAIM.evidence + "  " })));
+  check("an agreement without what was checked, expected and observed is refused", /missing/.test(await O.obligationReplyProblem(store, ASTRA, rv, { verdict: "agree", evidence: "I looked at it carefully and it all seems right to me, good work." })));
+  await deskReply(store, ASTRA, { id: rv.id, verdict: "info", body: "Seen. I will look." });
+  check("an acknowledgment verifies nothing", (await O.obligationFromDeskReply(store, ASTRA, rv, { verdict: "info", body: "Seen." })) === null && (await read(o.id)).status === "claimed_done");
+  check("a good verification passes the check", (await O.obligationReplyProblem(store, ASTRA, rv, { verdict: "agree", evidence: GOOD })) === "");
+  await deskReply(store, ASTRA, { id: rv.id, verdict: "agree", body: "Checked it myself.", evidence: GOOD });
+  let done = await O.obligationFromDeskReply(store, ASTRA, rv, { verdict: "agree", evidence: GOOD });
+  o = await read(o.id);
+  check("astra's agreement on the desk verifies it", done?.outcome === "verified" && o.status === "verified" && o.verified_by === "astra" && o.history.length === 3);
+  check("a verified one is no longer shown to its owner at session start", O.formatObligationContext("claude-code", [o]) === "");
+
+  // 2. Regression: reopen keeps the history and ends nothing silently.
+  o = await O.obligationReopen(store, ASTRA, { id: o.id, evidence: "The page shows 24.99 again today." });
+  check("a regression reopens it, with the whole history kept", o.status === "reopened" && o.history.map((h) => h.what).join() === "opened,claimed,verified,reopened" && !o.verified_by);
+  check("and it is shown to its owner again", /REOPENED/.test(O.formatObligationContext("claude-code", [o])));
+
+  // 3. Astra's schedule: verify(A) decided, then reopen, then claim B, then verify(A) lands.
+  o = await open("stale verification");
+  const a = await O.obligationClaim(store, ME, { id: o.id, ...CLAIM });
+  const reviewA = await deskRead(store, { id: a.review.id });
+  await deskReply(store, ASTRA, { id: reviewA.id, verdict: "changes", body: "The page still shows 24.99." });
+  const back = await O.obligationFromDeskReply(store, ASTRA, reviewA, { verdict: "changes", body: "The page still shows 24.99." });
+  check("changes on the review reopens it", back?.outcome === "reopened");
+  check("the reopen ended the old review, and the review says why", (await deskRead(store, { id: reviewA.id })).status === "closed" && /reopened/.test((await deskRead(store, { id: reviewA.id })).resolution));
+  const b = await O.obligationClaim(store, ME, { id: o.id, done: "Fixed the second template too and published.", evidence: "curl returned 200 and grep -c 19.99 gave 2 on both pages" });
+  check("claim B has its own id and its own review", b.obligation.claim_id !== a.obligation.claim_id && b.review.id !== a.review.id);
+  check("verify(A) after reopen and claim B: refused by the tool", /newer claim/.test(await why(O.obligationVerify(store, ASTRA, { id: o.id, claim_id: a.obligation.claim_id, evidence: GOOD }))));
+  check("verify(A) through the old review: nothing verified", (await O.obligationFromDeskReply(store, ASTRA, reviewA, { verdict: "agree", evidence: GOOD })) === null && (await read(o.id)).status === "claimed_done");
+  check("and the desk would refuse that agreement before writing it", /older claim/.test(await O.obligationReplyProblem(store, ASTRA, reviewA, { verdict: "agree", evidence: GOOD })));
+  // The statement alone, with A's claim id and A's revision, as a writer past every check would reach it.
+  await store.queryExec(`UPDATE ${o.id} SET status = 'verified', verified_by = 'astra' WHERE status = 'claimed_done' AND owner != 'astra' AND claim_id = $claim AND array::len(history) = $revision`, { claim: a.obligation.claim_id, revision: a.obligation.revision });
+  check("the statement itself refuses the stale claim id and revision", (await read(o.id)).status === "claimed_done");
+  check("the clock did not restart with the second claim", O.unverifiedSince(await read(o.id)) === Date.parse(a.obligation.history[1].at));
+
+  // 4. Two verifiers at once, and a verifier racing a reopen.
+  const both = await Promise.allSettled([
+    O.obligationVerify(store, ASTRA, { id: o.id, claim_id: b.obligation.claim_id, evidence: GOOD }),
+    O.obligationReopen(store, CODEX, { id: o.id, evidence: "The second page is still wrong." }),
+  ]);
+  const fin = await read(o.id);
+  check("verify and reopen at once: one of them stands, and the loser is told", both.filter((r) => r.status === "fulfilled").length >= 1 && fin.history.length === (both.every((r) => r.status === "fulfilled") ? 6 : 5), `${both.map((r) => r.status).join(",")}; now ${fin.status}, ${fin.history.map((h) => h.what).join(">")}`);
+  check("a verifier other than the named one is refused", await (async () => { const x = await open("named verifier"); const cl = await O.obligationClaim(store, ME, { id: x.id, ...CLAIM }); return /left for astra/.test(await why(O.obligationVerify(store, CODEX, { id: x.id, claim_id: cl.obligation.claim_id, evidence: GOOD }))); })());
+
+  // 5. Dropping, and privacy.
+  o = await open("drop me");
+  check("no approval: not dropped, still owed", /approval_id Charles granted/.test(await why(O.obligationDrop(store, ME, { id: o.id, reason: "No longer wanted." }))) && (await read(o.id)).status === "open");
+  await O.obligationClaim(store, ME, { id: o.id, ...CLAIM });
+  check("an approval asked at an older revision does not fit after a change", /changed since/.test(await why(O.obligationDrop(store, ME, { id: o.id, reason: "No longer wanted.", revision: 1 }, { ownerApproved: true }))) && (await read(o.id)).status === "claimed_done");
+  check("with the owner's approval for this revision it is dropped, and kept on record", (await O.obligationDrop(store, ME, { id: o.id, reason: "No longer wanted.", revision: 2 }, { ownerApproved: true })).status === "dropped" && (await read(o.id)).history.length === 3);
+  o = await open("private", { privacy: "legal" });
+  check("a verifier that may not read the class is refused at the claim", /may not read/.test(await why(O.obligationClaim(store, ME, { id: o.id, ...CLAIM, verifier: "astra" }))) && (await read(o.id)).status === "open");
+  check("asked_by charles is stored as a report, not his word", /not confirmed/.test(O.obligationLine(await open("from charles", { asked_by: "charles" }))));
+  check("nothing was deleted", (await O.obligationList(store, { status: "all" })).length === 6);
+
+  // 6. The Command Center's reading of this same data, then through the gateway's real routes.
+  const stale = await open("reopened leaves safe to ignore");
+  const sc = await O.obligationClaim(store, ME, { id: stale.id, ...CLAIM });
+  await O.obligationVerify(store, ASTRA, { id: stale.id, claim_id: sc.obligation.claim_id, evidence: GOOD });
+  let snap = await centerSnapshot(store, { detail: true });
+  check("a verified obligation is listed as safe to ignore", snap.obligations.done.some((r) => r.id === stale.id));
+  await O.obligationReopen(store, CODEX, { id: stale.id, evidence: "It broke again this morning." });
+  snap = await centerSnapshot(store, { detail: true });
+  check("reopened: it leaves safe to ignore and is owed again", !snap.obligations.done.some((r) => r.id === stale.id) && snap.obligations.rows.some((r) => r.id === stale.id && r.status === "reopened") && !snap.desk.done.some((r) => r.obligation === stale.id));
+  const anon = await centerSnapshot(store, {});
+  check("without the owner's session: counts only, no title, request or evidence anywhere", !/plain path|price|curl|Checked:/i.test(JSON.stringify({ ...anon, machine: 0, notConnected: 0 })) && anon.obligations.rows === undefined && anon.desk.rows === undefined && anon.obligations.owed === snap.obligations.owed);
+  const late = await centerSnapshot(store, { detail: true, now: Date.now() + 4 * 86400000 });
+  check("a claim unverified for more than 3 days is under Needs you", late.obligations.overdue >= 1 && late.needs.some((n) => n.kind === "obligation") && snap.obligations.overdue === 0);
+  const down = await centerSnapshot({ isAvailable: () => false, queryFirst: async () => [], queryExec: async () => {} }, { detail: true });
+  check("the database down: every record source says not read, none says zero, and Needs you says so", !down.desk.ok && !down.obligations.ok && !down.approvals.ok && down.machine.ok && down.needs.filter((n) => /could not be read/.test(n.text)).length >= 3 && !("open" in down.desk));
+
+  const gdir = join(dir, "gw"); mkdirSync(gdir);
+  const stops = [];
+  const call = async (m, p) => {
+    if (m === "center.snapshot") return { ok: true, version: "probe", snapshot: await centerSnapshot(store, { detail: p.detail === true }) };
+    if (m === "owner.page") return p.args.op === "open" ? (p.args.passphrase === "the right passphrase" ? { ok: true } : { ok: false, error: "That is not the owner's passphrase." }) : { ok: false, error: "no" };
+    if (m === "wake.stop") { stops.push(p.stopped); return { ok: true }; }
+    return { ok: false };
+  };
+  const server = await new Promise((r) => { const sv = buildApp({ auth: new GatewayAuth(gdir), call, issuer: new URL("http://127.0.0.1"), port: 0, dir: gdir }).listen(0, "127.0.0.1", () => r(sv)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = async (path, headers = {}) => { const r = await fetch(base + path, { headers }); return { status: r.status, body: await r.text() }; };
+  const post = async (path, data, headers = {}) => (await fetch(base + path, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body: new URLSearchParams(data) })).json();
+  const pageOut = await get("/center");
+  check("the page is served, holds no record, and has no dash characters", pageOut.status === 200 && !/plain path|obligation:[a-z0-9]{6}/.test(pageOut.body) && !DASHES.test(pageOut.body));
+  let data = JSON.parse((await get("/center/data")).body);
+  check("data without a session: counts only", data.detail === false && data.obligations.rows === undefined && data.local.wakeLog === undefined && data.local.notLive === undefined);
+  check("a forged session gets counts only", JSON.parse((await get("/center/data", { "x-center-session": "forged" })).body).detail === false);
+  check("a request that came through a proxy is answered as if the page were not there", (await get("/center/data", { "x-forwarded-for": "203.0.113.9" })).status === 404 && (await get("/center", { "x-forwarded-for": "203.0.113.9" })).status === 404);
+  check("a wrong passphrase opens nothing", (await post("/center/open", { passphrase: "wrong" })).ok === false);
+  check("controls without a session change nothing", (await post("/center/wake", { to: "stop" })).ok === false && (await post("/center/decide", { id: "owner_approval:x", decision: "approve" })).ok === false && stops.length === 0);
+  const opened = await post("/center/open", { passphrase: "the right passphrase" });
+  data = JSON.parse((await get("/center/data", { "x-center-session": opened.s })).body);
+  check("with the owner's session: the details", opened.ok === true && data.detail === true && data.obligations.rows.length > 0);
+  check("the stop control works with the session and reaches the switch", (await post("/center/wake", { to: "stop" }, { "x-center-session": opened.s })).ok === true && stops.join() === "true");
+  await post("/center/close", {}, { "x-center-session": opened.s });
+  check("after Lock the same session reads counts only", JSON.parse((await get("/center/data", { "x-center-session": opened.s })).body).detail === false);
+  server.close();
+} catch (e) {
+  check("the probe ran to the end", false, e?.stack ?? e);
+} finally {
+  db.kill(); rmSync(dir, { recursive: true, force: true });
+}
+console.log(failed ? `\n${failed} FAILED` : "\nALL PASS");
+process.exit(failed ? 1 : 0);

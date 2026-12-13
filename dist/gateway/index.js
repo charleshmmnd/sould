@@ -21,7 +21,7 @@
  */
 import { UNRECORDED } from "../engine/access-log.js";
 import { homedir } from "node:os";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,7 @@ import { RESTRICTED_AGENT_TOOLS, SCOPED_KEY_TOOLS } from "../engine/access.js";
 import { log } from "../engine/log.js";
 import { GatewayAuth, remoteAgentName } from "./auth.js";
 import { OwnerSessions, deskPage, lockPage, setupPage } from "./owner-page.js";
+import { centerPage } from "./center-page.js";
 import { z } from "zod";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { isModern, modernAnswer } from "./modern.js";
@@ -159,6 +160,50 @@ export function makeEventHub(dir, auth, call, post = safePost) {
 export function requestMethods(body) {
     const one = (b) => { const m = b?.method; return typeof m === "string" && /^[A-Za-z0-9_\/.-]{1,60}$/.test(m) ? m : "?"; };
     return Array.isArray(body) ? body.slice(0, 20).map(one).join(", ") || "?" : one(body);
+}
+/**
+ * What the gateway itself knows for the Command Center: its own version, whether the waker is
+ * switched on and holding, and (with the owner's session) the waker's record and the list of
+ * work committed but not live. Read from files on this computer at the moment of asking.
+ */
+export function centerLocal(dir, detail, daemonVersion, env = process.env, now = Date.now()) {
+    const out = { gateway: GATEWAY_VERSION, daemon: daemonVersion, wakerOn: env.SOULD_WAKE === "1", attended: false, waiting: 0 };
+    if (!dir)
+        return out;
+    try {
+        out.attended = now - statSync(join(dir, "claude-present")).mtimeMs < 120_000;
+    }
+    catch { /* no attended session has marked itself */ }
+    try {
+        const w = wakeWaiting(dir);
+        out.waiting = w.length;
+        if (detail)
+            out.waitingList = w;
+    }
+    catch { /* no waiting list yet */ }
+    if (!detail)
+        return out;
+    try {
+        out.wakeLog = wakeLog(dir).slice(-14);
+    }
+    catch {
+        out.wakeLog = [];
+    }
+    const file = env.SOULD_NOT_LIVE_FILE || join(homedir(), ".claude", "not-live.json");
+    if (!existsSync(file))
+        out.notLive = null;
+    else {
+        try {
+            const list = JSON.parse(readFileSync(file, "utf8"));
+            if (!Array.isArray(list))
+                throw new Error("it is not a list");
+            out.notLive = list.slice(0, 40).map((e) => { const o = (e ?? {}); return { what: String(o.what ?? "").slice(0, 600), ships: String(o.ships ?? "").slice(0, 600), since: String(o.since ?? "").slice(0, 40) }; });
+        }
+        catch (e) {
+            out.notLive = { error: e.message.slice(0, 120) };
+        }
+    }
+    return out;
 }
 export function buildApp(opts) {
     const { auth, call, issuer } = opts;
@@ -301,6 +346,82 @@ export function buildApp(opts) {
     app.post("/owner/close", (await_urlencoded()), (req, res) => {
         ownerSessions.end(String((req.body ?? {}).s ?? ""));
         page(res, lockPage("Locked.", true));
+    });
+    const daemonAny = call;
+    const centerSession = (req) => { const h = req.headers["x-center-session"]; const s = typeof h === "string" ? h : ""; return s && ownerSessions.pass(s) ? s : ""; };
+    app.use("/center", (req, res, next) => {
+        if (!isLocalOnly(req.socket?.remoteAddress, req.headers)) {
+            res.status(404).type("text").send("Not found");
+            return;
+        }
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Frame-Options", "DENY");
+        res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+        next();
+    });
+    app.get("/center", (_req, res) => page(res, centerPage()));
+    app.get("/center/data", (req, res) => {
+        void (async () => {
+            const detail = Boolean(centerSession(req));
+            const out = await daemonAny("center.snapshot", { detail });
+            if (!out?.ok || !out.snapshot) {
+                res.status(503).json({ ok: false, error: String(out?.error ?? "the daemon gave no answer") });
+                return;
+            }
+            res.json({ ...out.snapshot, local: centerLocal(opts.dir, detail, String(out.version ?? "")) });
+        })().catch((e) => { log.error(`[gateway] center data failed: ${e.message}`); res.status(503).json({ ok: false, error: "no reading" }); });
+    });
+    app.post("/center/open", (await_urlencoded()), (req, res) => {
+        void (async () => {
+            const pass = String((req.body ?? {}).passphrase ?? "");
+            const data = await owner({ op: "open", passphrase: pass });
+            if (!data.ok) {
+                res.json({ ok: false, error: String(data.error ?? "Not opened.") });
+                return;
+            }
+            res.json({ ok: true, s: ownerSessions.start(pass) });
+        })().catch(() => res.json({ ok: false, error: "Something went wrong. Nothing was opened." }));
+    });
+    app.post("/center/close", (await_urlencoded()), (req, res) => {
+        const h = req.headers["x-center-session"];
+        if (typeof h === "string")
+            ownerSessions.end(h);
+        res.json({ ok: true });
+    });
+    app.post("/center/decide", (await_urlencoded()), (req, res) => {
+        void (async () => {
+            const s = centerSession(req);
+            if (!s) {
+                res.json({ ok: false, error: "Locked. Type your passphrase again." });
+                return;
+            }
+            const b = req.body ?? {};
+            const out = await owner({ op: "decide", id: String(b.id ?? ""), decision: String(b.decision ?? ""), passphrase: ownerSessions.pass(s) });
+            res.json({ ok: Boolean(out.ok), error: out.ok ? undefined : String(out.error ?? "Not recorded.") });
+        })().catch(() => res.json({ ok: false, error: "Something went wrong. Nothing was recorded." }));
+    });
+    app.post("/center/wake", (await_urlencoded()), (req, res) => {
+        void (async () => {
+            const s = centerSession(req);
+            if (!s) {
+                res.json({ ok: false, error: "Locked. Type your passphrase again." });
+                return;
+            }
+            // The passphrase is checked again by the daemon before the switch is touched.
+            const still = await owner({ op: "open", passphrase: ownerSessions.pass(s) });
+            if (!still.ok) {
+                ownerSessions.end(s);
+                res.json({ ok: false, error: String(still.error ?? "Locked.") });
+                return;
+            }
+            const to = String((req.body ?? {}).to ?? "");
+            if (to !== "stop" && to !== "resume") {
+                res.json({ ok: false, error: "Say stop or resume." });
+                return;
+            }
+            const out = await daemonAny("wake.stop", { stopped: to === "stop" });
+            res.json({ ok: Boolean(out?.ok), error: out?.ok ? undefined : String(out?.error ?? "The daemon gave no answer.") });
+        })().catch(() => res.json({ ok: false, error: "Something went wrong. Nothing was changed." }));
     });
     const bearer = requireBearerAuth({
         verifier: provider,
@@ -522,7 +643,7 @@ async function main() {
     const files = process.env.SOULD_GATEWAY_FILES === "1" ? makeFileDeps(dir, call) : undefined;
     if (files)
         console.error("[gateway] file hand-over (desk_file) is switched on for keys that hold a grant");
-    const app = buildApp({ auth, call, issuer, port, events, modern, files, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
+    const app = buildApp({ auth, call, issuer, port, events, modern, files, dir, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
     // Every 15 seconds: send what is owed to subscribers, drop what must be dropped.
     setInterval(() => { void events.tick().catch((e) => log.error(`[gateway] events pass failed: ${e.message}`)); }, 15_000).unref?.();
     // The waker: off unless switched on. On, it starts an unattended, desk-only Claude Code
@@ -551,6 +672,7 @@ async function main() {
     }
     app.listen(port, "127.0.0.1", () => {
         console.error(`[gateway] listening on http://127.0.0.1:${port} (daemon ${hs.daemonVersion}); public address: ${publicUrl || "none, this machine only"}`);
+        console.error(`[gateway] Command Center: http://127.0.0.1:${port}/center`);
         console.error(`[gateway] owner page: http://127.0.0.1:${port}/owner (set-up code file: ${auth.ownerCodeFile})`);
     });
 }

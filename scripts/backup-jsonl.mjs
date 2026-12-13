@@ -59,6 +59,7 @@ const NODE_TABLES = [
   "key_access",
   "sealed_note",
   "wake_state",
+  "obligation",
 ];
 
 /** Edge tables (RELATION tables in schema.surql). */

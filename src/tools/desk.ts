@@ -10,6 +10,7 @@ import {
   type DeskStore,
 } from "../engine/desk.js";
 
+import { obligationFromDeskReply, obligationReplyProblem, type ObligationStore } from "../engine/obligations.js";
 import { ownerCheck } from "./owner.js";
 import { OwnerError } from "../engine/owner.js";
 
@@ -84,11 +85,18 @@ export async function handleDesk(
       case "claim":
         return say(`Claimed.\n${deskLine(await deskClaim(store, actor, args))}`);
       case "reply": {
+        // A review that asks for an obligation's verification: an agreement that cannot stand
+        // as one is refused before it is written, and one that stands verifies that claim.
+        const before = await deskRead(store, args);
+        const problem = await obligationReplyProblem(store as ObligationStore, actor, before, args);
+        if (problem) return session.scope ? refuse(`Desk: not recorded. ${problem}`) : say(`Desk: not recorded. ${problem}`);
         const item = await deskReply(store, actor, args);
+        const done = await obligationFromDeskReply(store as ObligationStore, actor, before, args);
         const note = item.status === "needs_charles"
           ? "\nThat was the last round. It now waits for Charles: show him both positions."
           : "";
-        return say(`Reply recorded.\n${deskLine(item)}${note}`);
+        const owed = done ? `\n${done.obligation.id} is now ${done.outcome}.` : "";
+        return say(`Reply recorded.\n${deskLine(item)}${note}${owed}`);
       }
       case "close": {
         // Closing something that waits for Charles spends an approval he granted for this exact
