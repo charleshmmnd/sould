@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-12
+
 ### Added
 - **Standing access keys.** An `issue_key` request can ask for `standing: true`. Such a key can list, read and reply on any desk item addressed to its agent, now or later, and read the memories attached to those items. The owner page says so in plain words before he approves it. It still has two tools, `recall` and `desk`, and cannot post or close desk items, ask for approvals, or save, change or replace a memory.
 - **Memories are shared by attaching them to a desk item.** `desk` takes `attach` on post, and the new actions `attach` and `withdraw`. Only the item's author can attach or withdraw. The sender can attach only what it may read itself (or wrote), and only what the recipient's privacy rules allow, so an unclassified memory cannot be attached for an outside agent. The check is made again on every read: a withdrawn attachment, a closed item, a forgotten memory or a changed privacy class each end the sharing with the next call.
