@@ -54,7 +54,7 @@ import { accessFor, RESTRICTED_AGENT_TOOLS, cleanScope } from "../engine/access.
 import { scopedCall, recordRefused } from "../engine/access-log.js";
 import { keyEvents } from "../engine/key-events.js";
 import { deskFeedLocal, deskReplyUnattended, DeskError } from "../engine/desk.js";
-import { replyNotWanted } from "../engine/wake-check.js";
+import { replyNotWanted, stopFile, wakeSetStopped, wakeStateSynced } from "../engine/wake-check.js";
 import { sealWrite, sealRetire, sealList, SealedError } from "../engine/sealed.js";
 import { handleResources } from "../tools/resources.js";
 import { handlePrivacy } from "../tools/privacy.js";
@@ -1174,9 +1174,10 @@ async function main() {
             const request = Number(p.request);
             if (!agent || !/^desk_item:[A-Za-z0-9_]+$/.test(item) || !Number.isInteger(request) || request < 0)
                 return { ok: false, error: "not a request" };
+            const st = await wakeStateSynced(globalState.store);
             const items = await deskFeedLocal(globalState.store, agent);
-            const no = replyNotWanted(agent, items.find((i) => i.id === item), request);
-            return no ? { ok: false, error: no } : { ok: true, revision: items.find((i) => i.id === item).replies };
+            const no = replyNotWanted(agent, items.find((i) => i.id === item), request, st.stopped);
+            return no ? { ok: false, error: no } : { ok: true, revision: items.find((i) => i.id === item).replies, generation: st.generation };
         }
         catch (err) {
             log.error("wake check call failed", { err });
@@ -1191,20 +1192,53 @@ async function main() {
             const p = (params ?? {});
             const agent = cleanIdentityToken(p.agent) || "";
             const item = typeof p.item === "string" ? p.item : "";
-            const request = Number(p.request), revision = Number(p.revision);
-            if (!agent || !/^desk_item:[A-Za-z0-9_]+$/.test(item) || !Number.isInteger(request) || request < 0 || !Number.isInteger(revision))
+            const request = Number(p.request), revision = Number(p.revision), generation = Number(p.generation);
+            if (!agent || !/^desk_item:[A-Za-z0-9_]+$/.test(item) || !Number.isInteger(request) || request < 0 || !Number.isInteger(revision) || !Number.isInteger(generation))
                 return { ok: false, error: "not a request" };
             const store = globalState.store;
-            const no = replyNotWanted(agent, (await deskFeedLocal(store, agent)).find((i) => i.id === item), request);
+            // A stop file the row does not know yet is committed here, before the statement that reads the row.
+            const st = await wakeStateSynced(store);
+            const no = replyNotWanted(agent, (await deskFeedLocal(store, agent)).find((i) => i.id === item), request, st.stopped);
             if (no)
                 return { ok: false, error: no };
-            await deskReplyUnattended(store, { agent, model: cleanIdentityToken(p.model) || undefined }, { id: item, body: p.body, request, revision, needsAttended: p.needsAttended === true });
+            await deskReplyUnattended(store, { agent, model: cleanIdentityToken(p.model) || undefined }, { id: item, body: p.body, request, revision, generation, needsAttended: p.needsAttended === true });
             return { ok: true };
         }
         catch (err) {
             if (err instanceof DeskError)
                 return { ok: false, error: err.message };
             log.error("wake reply call failed", { err });
+            return { ok: false, error: "failed" };
+        }
+    });
+    // The waker's stop switch. wake.state reads it (taking the stop file in); wake.stop sets it.
+    // Stopping and resuming both raise the generation, which invalidates every session then running.
+    server.register("wake.state", async () => {
+        try {
+            if (!globalState)
+                throw new Error("the daemon is still starting");
+            return { ok: true, ...(await wakeStateSynced(globalState.store)) };
+        }
+        catch (err) {
+            log.error("wake state call failed", { err });
+            return { ok: false, error: "failed" };
+        }
+    });
+    server.register("wake.stop", async (params) => {
+        try {
+            if (!globalState)
+                throw new Error("the daemon is still starting");
+            const stopped = params?.stopped !== false;
+            if (!stopped) {
+                try {
+                    unlinkSync(stopFile());
+                }
+                catch { /* no file to remove */ }
+            }
+            return { ok: true, ...(await wakeSetStopped(globalState.store, stopped)) };
+        }
+        catch (err) {
+            log.error("wake stop call failed", { err });
             return { ok: false, error: "failed" };
         }
     });

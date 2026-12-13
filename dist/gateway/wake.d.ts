@@ -28,8 +28,11 @@
  *   - A deferral is an answer that leaves the request open. When the session replies that an
  *     attended one is needed, the daemon stores that with the reply and the request stays on
  *     the waiting list, even across a crash or restart.
- *   - Two gateway processes cannot both start a session for one request: each try is
- *     reserved with an exclusively created file first.
+ *   - Two gateway processes cannot both start a session, for one request or for two: the
+ *     running place, the hour's count and the request are reserved together under one lock,
+ *     and each is checked again inside it.
+ *   - A gateway that dies during a session leaves no gap: the next pass reads the desk, writes
+ *     the missing end line, and starts nothing again for a request that was answered.
  *   - The record comes first: a line before a session starts, a line when it ends saying
  *     whether an answer now stands, and a line for everything left for an attended session.
  *   - The prompt is fixed text and one item id. Nothing another agent wrote is ever put in it.
@@ -57,8 +60,8 @@ export interface WakeDeps {
     }): Promise<SessionResult>;
     now?: () => number;
     log?: (msg: string) => void;
-    /** Does the stop file exist? Only tests set it. */
-    stopped?: () => boolean;
+    /** Have unattended sessions been stopped? The gateway asks the daemon, which holds the switch and takes the stop file in. */
+    stopped?: () => boolean | Promise<boolean>;
 }
 export interface Waiting {
     eventId: string;
@@ -110,6 +113,22 @@ export declare class Waker {
     /** What is left for an attended session, oldest first. */
     waiting(): Waiting[];
     tick(): Promise<TickOutcome>;
+    /**
+     * Reserve the one running place, a place in this hour's count, and this try of this request,
+     * all under one lock and all checked again inside it. Two gateway processes that each saw
+     * room a moment ago cannot both go on: the second finds the place taken, the hour full, or
+     * the request gone. The start line is written here, before anything is reserved.
+     */
+    private reserve;
+    private owner;
+    /** Is the session this entry names still running? A dead process, a dead owner in this process, or one far past the time limit is not. */
+    private alive;
+    /**
+     * A session a gateway process started and did not live to finish: its end line was never
+     * written. The desk says how it ended. One reply after the request means it answered, and
+     * nothing is started again for it; none means the request goes to an attended session.
+     */
+    private recover;
     private session;
 }
 /** Where the claude command is. A service's PATH is short, so the usual install place is tried too. */

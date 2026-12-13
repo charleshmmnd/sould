@@ -80,3 +80,16 @@ export function replyNotWanted(agent, i, request, stopped = existsSync(stopFile(
         return `${agent} has already answered after this request`;
     return null;
 }
+export async function wakeState(store) {
+    const rows = await store.queryFirst(`SELECT stopped, generation FROM wake_state:main`);
+    return { stopped: rows[0]?.stopped === true, generation: Number(rows[0]?.generation ?? 0) };
+}
+export async function wakeSetStopped(store, stopped) {
+    await store.queryExec(`UPSERT wake_state:main SET stopped = $stopped, generation = (generation ?? 0) + 1, updated_at = time::now()`, { stopped });
+    return wakeState(store);
+}
+/** The state after taking the stop file into account: a stop file that the row does not know yet is committed to the row now. */
+export async function wakeStateSynced(store, fileExists = existsSync(stopFile())) {
+    const st = await wakeState(store);
+    return fileExists && !st.stopped ? wakeSetStopped(store, true) : st;
+}

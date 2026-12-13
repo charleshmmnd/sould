@@ -382,12 +382,67 @@ describe("the waker", () => {
     onRun = () => new Promise<SessionResult>((r) => { release = () => r(ok); });
     const first = a.tick();
     await new Promise((r) => setTimeout(r, 10));
-    // b read the state before a marked the request handled: put that state back, as the race would leave it.
+    // While a's session runs, b finds the running place taken.
+    expect(await b.tick()).toBe("nothing");
     const f = JSON.parse(readFileSync(join(dir, "wake.json"), "utf8")); f.handled = []; writeFileSync(join(dir, "wake.json"), JSON.stringify(f));
+    expect(await b.tick()).toBe("busy");
+    // Even with the running place and the handled mark both lost, the request's own reservation stops a second start.
+    delete f.running; writeFileSync(join(dir, "wake.json"), JSON.stringify(f));
     await b.tick();
     release(); await first;
     expect(runs).toHaveLength(1);
     expect(log()).toMatch(/not started {2}evt_a1_r1 .* already reserved/);
+  });
+
+  it("two pollers with different items and one place left in the hour start one session between them", async () => {
+    await started();
+    const seeded = JSON.parse(readFileSync(join(dir, "wake.json"), "utf8")); seeded.times = [now - 1000, now - 2000, now - 3000]; writeFileSync(join(dir, "wake.json"), JSON.stringify(seeded));
+    const a = waker(), b = waker();
+    let release!: () => void;
+    onRun = () => new Promise<SessionResult>((r) => { release = () => r(ok); });
+    feed = [item({ id: "desk_item:one", replyAuthors: ["astra"] })];
+    const first = a.tick();
+    await new Promise((r) => setTimeout(r, 10));
+    feed = [item({ id: "desk_item:two", replyAuthors: ["astra"] }), item({ id: "desk_item:one", replyAuthors: ["astra"] })];
+    expect(await b.tick()).toBe("busy");          // one at a time, across processes
+    release(); await first;
+    feed = [item({ id: "desk_item:two", replyAuthors: ["astra"] })];
+    expect(await b.tick()).toBe("ceiling");       // and the hour is now full
+    expect(runs.map((r) => r.pin.item)).toEqual(["desk_item:one"]);
+    expect(JSON.parse(readFileSync(join(dir, "wake.json"), "utf8")).times).toHaveLength(4);
+    expect(await waker().tick()).toBe("ceiling"); // after a restart too
+    expect(log()).toMatch(/waiting, 4 sessions already started this hour: evt_two_r1/);
+  });
+
+  it("a gateway that died during a session: the end line is recovered from the desk and nothing starts again", async () => {
+    const w = await started();
+    feed = [item({ replyAuthors: ["astra"] })];
+    onRun = answering(true);
+    await w.tick();
+    // Put the file back as a dead process would have left it: the session marked as running, by a pid that is gone.
+    const f = JSON.parse(readFileSync(join(dir, "wake.json"), "utf8"));
+    f.running = { eventId: "evt_a1_r1", item: "desk_item:a1", request: 1, pid: 2 ** 22 + 12345, owner: "dead", at: now };
+    writeFileSync(join(dir, "wake.json"), JSON.stringify(f));
+    expect(await waker().tick()).toBe("nothing");
+    expect(runs).toHaveLength(1);
+    expect(log()).toMatch(/end {2}evt_a1_r1 {2}recovered: .* answered/);
+    expect(JSON.parse(readFileSync(join(dir, "wake.json"), "utf8")).running).toBeUndefined();
+    // The same, but the reply never landed: it goes to an attended session and is still not started again.
+    feed = [item({ id: "desk_item:b2", replyAuthors: ["astra"] })];
+    const g = JSON.parse(readFileSync(join(dir, "wake.json"), "utf8"));
+    g.handled.push("evt_b2_r1"); g.running = { eventId: "evt_b2_r1", item: "desk_item:b2", request: 1, pid: 2 ** 22 + 12345, owner: "dead", at: now };
+    writeFileSync(join(dir, "wake.json"), JSON.stringify(g));
+    await waker().tick();
+    expect(runs).toHaveLength(1);
+    expect(wakeWaiting(dir)).toMatchObject([{ eventId: "evt_b2_r1", why: expect.stringMatching(/gateway stopped/) }]);
+  });
+
+  it("starts nothing when the stop switch cannot be read", async () => {
+    await started();
+    feed = [item({ replyAuthors: ["astra"] })];
+    const w = new Waker(dir, ME, { feed: async () => feed, run: async (p, _l, pin) => { runs.push({ prompt: p, pin }); return ok; }, now: () => now, stopped: async () => { throw new Error("daemon down"); } });
+    expect(await w.tick()).toBe("feed-failed");
+    expect(runs).toEqual([]);
   });
 
   it("keeps its state file private", async () => {

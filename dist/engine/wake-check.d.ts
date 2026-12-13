@@ -7,7 +7,7 @@
  * "who wrote last", so a request that arrives while an answer to an earlier one is being
  * written is not lost behind that answer.
  */
-import type { LocalFeedItem } from "./desk.js";
+import type { DeskStore, LocalFeedItem } from "./desk.js";
 export interface PendingRequest {
     eventId: string;
     item: string;
@@ -32,3 +32,17 @@ export declare function arrivedDuring(agent: string, i: LocalFeedItem | undefine
 export declare function stopFile(env?: NodeJS.ProcessEnv): string;
 /** Why an unattended reply to this request must not be sent now, or null when it may. Asked at the moment of replying. */
 export declare function replyNotWanted(agent: string, i: LocalFeedItem | undefined, request: number, stopped?: boolean): string | null;
+/**
+ * The stop switch, kept where the reply statement can read it. One row, wake_state:main.
+ * `generation` goes up on every stop and every resume. An unattended session is told the
+ * generation when it reads its item and must present the same one to write, so a session
+ * that was running when a stop was committed can never write, even after a resume.
+ */
+export interface WakeState {
+    stopped: boolean;
+    generation: number;
+}
+export declare function wakeState(store: DeskStore): Promise<WakeState>;
+export declare function wakeSetStopped(store: DeskStore, stopped: boolean): Promise<WakeState>;
+/** The state after taking the stop file into account: a stop file that the row does not know yet is committed to the row now. */
+export declare function wakeStateSynced(store: DeskStore, fileExists?: boolean): Promise<WakeState>;

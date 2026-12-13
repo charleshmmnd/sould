@@ -4,6 +4,13 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Changed (the waker, still switched off by default; from Astra's third look, at 0.16.1)
+- **The stop switch is in the database, with a generation, and the reply statement reads it.** `sh scripts/sould-gateway.sh --wake-stop` and `--wake-resume` set it. Every stop and every resume raises the generation. An unattended session is told the generation when it reads its item and must present the same one to write, in the same statement that appends the reply. So a session that had passed every check when the stop was committed writes nothing, also after a resume. In 0.16.1 the stop was a file checked just before the statement, which left a gap. The `wake-stop` file still works: the daemon commits it to the switch the next time it is asked anything.
+- **The running place, the hour's count and the request are reserved together under one lock, each checked again inside it.** Two gateway processes that both saw room, each with a different request, start one session between them; the other request waits and the record says so. In 0.16.1 only the request itself was reserved.
+- **A gateway that dies during a session leaves no gap.** The session in progress is written to the state file. The next pass, in any process, reads the desk, writes the missing end line, starts nothing again for a request that was answered, and lists an unanswered one for an attended session.
+- If the stop switch cannot be read, nothing is started.
+- `scripts/wake-probe.mjs` now also forces: check, stop, write; check, stop, resume, write; two pollers with different items and one place left in the hour; and a real gateway process killed after the reply was committed and before its end line.
+
 ## [0.16.1] - 2026-12-13
 
 ### Changed (the waker, still switched off by default; from Astra's second review of 0.16.0)

@@ -16,6 +16,8 @@
 #   sh scripts/sould-gateway.sh --key-log N     show the recorded calls made on the access key N
 #   sh scripts/sould-gateway.sh --list-events   show who is subscribed to desk events (no secrets)
 #   sh scripts/sould-gateway.sh --wake-log      show the unattended sessions the waker started or held
+#   sh scripts/sould-gateway.sh --wake-stop     stop unattended sessions now; one that is running can no longer write
+#   sh scripts/sould-gateway.sh --wake-resume   allow them again
 #
 # SOULD_WAKE=1 switches the waker on: when another agent writes on the desk and no attended
 # Claude Code session is present, one unattended session starts that can only list, read and

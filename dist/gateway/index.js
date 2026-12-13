@@ -505,6 +505,15 @@ async function main() {
         await ipc.close?.();
         return;
     }
+    if (process.argv.includes("--wake-stop") || process.argv.includes("--wake-resume")) {
+        const stopped = process.argv.includes("--wake-stop");
+        const out = await ipc.call("wake.stop", { stopped }, 60_000);
+        console.error(out?.ok ? `[gateway] unattended sessions are ${out.stopped ? "stopped" : "allowed again"} (generation ${out.generation}). Any unattended session that was running can no longer write.${stopped ? "" : " The waker itself runs only when the gateway was started with SOULD_WAKE=1."}` : `[gateway] ${out?.error ?? "the daemon gave no answer"}`);
+        if (!out?.ok)
+            process.exitCode = 1;
+        await ipc.close?.();
+        return;
+    }
     const call = (method, params) => ipc.call(method, params, 120_000);
     const events = makeEventHub(dir, auth, call);
     const modern = process.env.SOULD_GATEWAY_MODERN === "1";
@@ -527,6 +536,12 @@ async function main() {
                 if (!out?.ok)
                     throw new Error(out?.error ?? "the daemon gave no answer (it may be older than this gateway)");
                 return out.items ?? [];
+            },
+            stopped: async () => {
+                const st = await call("wake.state", {});
+                if (!st?.ok)
+                    throw new Error(st?.error ?? "the daemon gave no answer");
+                return st.stopped === true;
             },
             run: makeRunner(dir, wakeAgent, (m) => console.error(`[gateway] ${m}`)),
             log: (m) => console.error(`[gateway] ${m}`),

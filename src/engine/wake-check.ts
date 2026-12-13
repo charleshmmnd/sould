@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { UNATTENDED_CLOSED_STATES } from "../shared/unattended.js";
-import type { LocalFeedItem } from "./desk.js";
+import type { DeskStore, LocalFeedItem } from "./desk.js";
 
 export interface PendingRequest {
   eventId: string; item: string; request: number; from: string; kind: string; title: string;
@@ -71,4 +71,28 @@ export function replyNotWanted(agent: string, i: LocalFeedItem | undefined, requ
   if (request > i.replyAuthors.length) return "the request this session was started for is not on the item";
   if (answeredAfter(agent, i, request)) return `${agent} has already answered after this request`;
   return null;
+}
+
+/**
+ * The stop switch, kept where the reply statement can read it. One row, wake_state:main.
+ * `generation` goes up on every stop and every resume. An unattended session is told the
+ * generation when it reads its item and must present the same one to write, so a session
+ * that was running when a stop was committed can never write, even after a resume.
+ */
+export interface WakeState { stopped: boolean; generation: number }
+
+export async function wakeState(store: DeskStore): Promise<WakeState> {
+  const rows = await store.queryFirst<{ stopped?: boolean; generation?: number }>(`SELECT stopped, generation FROM wake_state:main`);
+  return { stopped: rows[0]?.stopped === true, generation: Number(rows[0]?.generation ?? 0) };
+}
+
+export async function wakeSetStopped(store: DeskStore, stopped: boolean): Promise<WakeState> {
+  await store.queryExec(`UPSERT wake_state:main SET stopped = $stopped, generation = (generation ?? 0) + 1, updated_at = time::now()`, { stopped });
+  return wakeState(store);
+}
+
+/** The state after taking the stop file into account: a stop file that the row does not know yet is committed to the row now. */
+export async function wakeStateSynced(store: DeskStore, fileExists = existsSync(stopFile())): Promise<WakeState> {
+  const st = await wakeState(store);
+  return fileExists && !st.stopped ? wakeSetStopped(store, true) : st;
 }

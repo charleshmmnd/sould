@@ -126,6 +126,8 @@ export const IPC_METHODS = [
   "wake.feed",
   "wake.check",
   "wake.reply",
+  "wake.state",
+  "wake.stop",
   "tool.updateSkill",
 
   // ── Claude Code hook handlers (mirror src/hook-handlers/*.ts) ──

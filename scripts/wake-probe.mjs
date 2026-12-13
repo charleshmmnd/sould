@@ -15,7 +15,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const at = (p) => import(join(root, "dist", p));
 const { SurrealStore } = await at("engine/surreal.js");
 const { deskPost, deskReply, deskRead, deskClose, deskFeedLocal, deskReplyUnattended } = await at("engine/desk.js");
-const { replyNotWanted, pendingRequests } = await at("engine/wake-check.js");
+const { replyNotWanted, pendingRequests, wakeState, wakeSetStopped, wakeStateSynced } = await at("engine/wake-check.js");
 const { Waker, wakeLog, wakeWaiting } = await at("gateway/wake.js");
 const { UNATTENDED_MARK } = await at("shared/unattended.js");
 
@@ -40,25 +40,31 @@ try {
     await deskReply(store, ASTRA, { id: it.id, body: "Here is my request, number one." });
     return it.id;
   };
-  /** What the daemon's wake.reply does: the check, then the one-statement write. */
-  const wakeReply = async (id, request, revision, body, opts = {}) => {
-    const no = replyNotWanted("claude-code", await feedOf(id), request, opts.stopped === true);
+  /** What the relay notes before a read (the daemon's wake.check): the thread's length and the stop generation. */
+  const seenOf = async (id) => ({ revision: (await feedOf(id)).replies, generation: (await wakeState(store)).generation });
+  /** What the daemon's wake.reply does: take the stop file in, the check, then the one-statement write. */
+  const wakeReply = async (id, request, seen, body, opts = {}) => {
+    const st = await wakeStateSynced(store, opts.stopFile === true);
+    const no = replyNotWanted("claude-code", await feedOf(id), request, st.stopped);
     if (no) throw new Error(no);
-    return deskReplyUnattended(store, ME, { id, body, request, revision, needsAttended: opts.needsAttended });
+    return deskReplyUnattended(store, ME, { id, body, request, revision: seen.revision, generation: seen.generation, needsAttended: opts.needsAttended });
   };
+  /** The statement alone, as a worker that already passed every check would reach it. */
+  const rawWrite = (id, request, seen, body) => deskReplyUnattended(store, ME, { id, body, request, revision: seen.revision, generation: seen.generation });
 
   // 1. The plain case, and what is stored with it.
+  let seen;
   let id = await thread("plain");
   let f = await feedOf(id);
   check("the feed gives who wrote each reply, without text", f.replyAuthors.join() === "astra" && !("body" in f) && pendingRequests("claude-code", [f])[0]?.request === 1);
-  await wakeReply(id, 1, f.replies, "An answer from the thread alone.");
+  await wakeReply(id, 1, await seenOf(id), "An answer from the thread alone.");
   let item = await deskRead(store, { id });
   let r = item.replies[1];
   check("an unattended reply lands, stamped by the daemon, marked, as information", r.unattended === true && r.request === 1 && r.verdict === "info" && r.body.startsWith(UNATTENDED_MARK) && !r.needs_attended, JSON.stringify({ u: r.unattended, q: r.request, v: r.verdict }));
   f = await feedOf(id);
   check("the feed reports it as unattended and nothing is pending", f.unattendedReplies.join() === "2" && pendingRequests("claude-code", [f]).length === 0);
-  check("a second unattended reply to the same request is refused", /already answered/.test(await why(wakeReply(id, 1, 2, "Again."))));
-  check("and the one-statement guard alone refuses it too (same request, right revision)", /not sent/.test(await why(deskReplyUnattended(store, ME, { id, body: "Again.", request: 1, revision: 2 }))) && (await deskRead(store, { id })).replies.length === 2);
+  check("a second unattended reply to the same request is refused", /already answered/.test(await why(wakeReply(id, 1, await seenOf(id), "Again."))));
+  check("and the one-statement guard alone refuses it too (same request, right revision)", /not sent/.test(await why(rawWrite(id, 1, await seenOf(id), "Again."))) && (await deskRead(store, { id })).replies.length === 2);
 
   // 2. A typed first line is not a stamp.
   id = await thread("typed mark");
@@ -68,37 +74,50 @@ try {
 
   // 3. The races: the worker has checked and read (revision noted), then something else commits first.
   id = await thread("attended answer first");
-  f = await feedOf(id);
+  f = await feedOf(id); seen = await seenOf(id);
   await deskReply(store, ME, { id, body: "The attended session answered while the worker was thinking." });
-  check("stale worker loses to an attended answer (check passes on old data, write refuses)", /not sent/.test(await why(deskReplyUnattended(store, ME, { id, body: "Stale.", request: 1, revision: f.replies }))));
+  check("stale worker loses to an attended answer (check passes on old data, write refuses)", /not sent/.test(await why(rawWrite(id, 1, seen, "Stale."))));
   check("and nothing of the stale worker was written", (await deskRead(store, { id })).replies.length === 2);
 
   id = await thread("new request first");
-  f = await feedOf(id);
+  f = await feedOf(id); seen = await seenOf(id);
   await deskReply(store, ASTRA, { id, body: "A second request, arriving while the worker was thinking." });
-  check("stale worker loses to a newer request it has not read", /not sent/.test(await why(deskReplyUnattended(store, ME, { id, body: "Answers only the first.", request: 1, revision: f.replies }))) && (await deskRead(store, { id })).replies.length === 2);
+  check("stale worker loses to a newer request it has not read", /not sent/.test(await why(rawWrite(id, 1, seen, "Answers only the first."))) && (await deskRead(store, { id })).replies.length === 2);
 
   id = await thread("closed first");
-  f = await feedOf(id);
+  f = await feedOf(id); seen = await seenOf(id);
   await deskClose(store, ME, { id, resolution: "Closed while the worker was thinking." });
-  check("stale worker loses to a close", /not sent/.test(await why(deskReplyUnattended(store, ME, { id, body: "Stale.", request: 1, revision: f.replies }))) && (await deskRead(store, { id })).replies.length === 1);
+  check("stale worker loses to a close", /not sent/.test(await why(rawWrite(id, 1, seen, "Stale."))) && (await deskRead(store, { id })).replies.length === 1);
 
   id = await thread("agreed first", "review");
-  f = await feedOf(id);
+  f = await feedOf(id); seen = await seenOf(id);
   await deskReply(store, ASTRA, { id, verdict: "agree", body: "Agreed after my own check.", evidence: "I counted it myself: 4." });
-  check("stale worker loses to an agreement", /not sent/.test(await why(deskReplyUnattended(store, ME, { id, body: "Stale.", request: 1, revision: f.replies }))));
-  check("an agreed item is refused at the check as well", /agreed/.test(await why(wakeReply(id, 1, 2, "Late."))));
+  check("stale worker loses to an agreement", /not sent/.test(await why(rawWrite(id, 1, seen, "Stale."))));
+  check("an agreed item is refused at the check as well", /agreed/.test(await why(wakeReply(id, 1, await seenOf(id), "Late."))));
 
-  id = await thread("stopped first");
-  f = await feedOf(id);
-  check("stale worker loses to the stop file", /stopped/.test(await why(wakeReply(id, 1, f.replies, "Stale.", { stopped: true }))) && (await deskRead(store, { id })).replies.length === 1);
+  // Stop. The worker has passed the daemon's last stop check; then the stop is committed; then the writer is released.
+  id = await thread("stop after the last check");
+  seen = await seenOf(id);
+  check("before the stop, the check lets this worker through", replyNotWanted("claude-code", await feedOf(id), 1, (await wakeState(store)).stopped) === null);
+  await wakeSetStopped(store, true);
+  check("check, stop, write: the statement refuses, nothing is written", /not sent/.test(await why(rawWrite(id, 1, seen, "Stale."))) && (await deskRead(store, { id })).replies.length === 1);
+  await wakeSetStopped(store, false);
+  check("check, stop, resume, write: the old worker is still refused (its generation is gone)", /not sent/.test(await why(rawWrite(id, 1, seen, "Stale."))) && (await deskRead(store, { id })).replies.length === 1, `generation then ${seen.generation}, now ${(await wakeState(store)).generation}`);
+  check("and the request is still there to be answered", pendingRequests("claude-code", [await feedOf(id)])[0]?.request === 1);
+  await wakeReply(id, 1, await seenOf(id), "A fresh worker, after the resume.");
+  check("a worker started after the resume can answer it", (await deskRead(store, { id })).replies[1]?.unattended === true);
+
+  id = await thread("stop file not yet seen");
+  seen = await seenOf(id);
+  check("a stop file the row has not seen is committed by the reply path itself, and the reply refused", /stopped/.test(await why(wakeReply(id, 1, seen, "Stale.", { stopFile: true }))) && (await wakeState(store)).stopped === true && (await deskRead(store, { id })).replies.length === 1);
+  await wakeSetStopped(store, false);
 
   // 4. Two workers with the same check result write at once: one lands.
   id = await thread("two writers");
-  f = await feedOf(id);
+  f = await feedOf(id); seen = await seenOf(id);
   const both = await Promise.allSettled([
-    deskReplyUnattended(store, ME, { id, body: "Worker one.", request: 1, revision: f.replies }),
-    deskReplyUnattended(store, ME, { id, body: "Worker two.", request: 1, revision: f.replies }),
+    rawWrite(id, 1, seen, "Worker one."),
+    rawWrite(id, 1, seen, "Worker two."),
   ]);
   item = await deskRead(store, { id });
   check("two simultaneous unattended writes: exactly one reply stands", item.replies.length === 2 && item.replies.filter((x) => x.unattended).length === 1, `${both.map((b) => b.status).join(",")}; replies ${item.replies.length}`);
@@ -107,7 +126,7 @@ try {
   // 5. A deferral is stored with the reply.
   id = await thread("deferral");
   f = await feedOf(id);
-  await wakeReply(id, 1, f.replies, "This needs the repository. An attended session has to run the tests.", { needsAttended: true });
+  await wakeReply(id, 1, await seenOf(id), "This needs the repository. An attended session has to run the tests.", { needsAttended: true });
   f = await feedOf(id);
   check("a deferral is stored as one, with the request it leaves open", JSON.stringify(f.deferred) === JSON.stringify([{ reply: 2, request: 1 }]) && (await deskRead(store, { id })).replies[1].needs_attended === true);
 
@@ -120,7 +139,7 @@ try {
   const size = item.replies.reduce((a, x) => a + x.body.length, 0);
   check("a 30k+ thread: the final request is the pending one", size > 30000 && pendingRequests("claude-code", [f])[0]?.request === 8, `${size} characters, ${f.replies} replies`);
   check("and the read still ends with it", item.replies[7].body.startsWith("FINAL-REQUEST-9917"));
-  await wakeReply(long.id, 8, f.replies, "Four.");
+  await wakeReply(long.id, 8, await seenOf(long.id), "Four.");
   check("and it can be answered", (await deskRead(store, { id: long.id })).replies[8]?.request === 8);
 
   // 7. The real Waker over the real feed, with a stand-in worker that does what the relay does.
@@ -128,13 +147,16 @@ try {
   let launches = 0, hook = async () => {};
   const worker = async (_prompt, _limit, pin) => {
     launches++;
-    const seen = await feedOf(pin.item);                       // the relay's wake.check before the read
-    if (replyNotWanted("claude-code", seen, pin.request, false)) return { code: 0, seconds: 0, timedOut: false, output: "" };
+    const st = await wakeStateSynced(store, existsSync(join(gw, "wake-stop")));
+    const before = await feedOf(pin.item);                     // the relay's wake.check before the read
+    if (replyNotWanted("claude-code", before, pin.request, st.stopped)) return { code: 0, seconds: 0, timedOut: false, output: "" };
+    const mine = { revision: before.replies, generation: st.generation };
     await hook(pin);                                           // the worker is thinking
-    try { await wakeReply(pin.item, pin.request, seen.replies, "An unattended answer.", { stopped: existsSync(join(gw, "wake-stop")) }); } catch { /* refused: it writes nothing */ }
+    try { await wakeReply(pin.item, pin.request, mine, "An unattended answer.", { stopFile: existsSync(join(gw, "wake-stop")) }); } catch { /* refused: it writes nothing */ }
     return { code: 0, seconds: 1, timedOut: false, output: "" };
   };
-  const waker = () => new Waker(gw, "claude-code", { feed: (a) => deskFeedLocal(store, a), run: worker });
+  const halted = async () => (await wakeStateSynced(store, existsSync(join(gw, "wake-stop")))).stopped;
+  const waker = () => new Waker(gw, "claude-code", { feed: (a) => deskFeedLocal(store, a), run: worker, stopped: halted });
   // Each scenario below gets a fresh hour, so the hourly ceiling (tested by itself at the end) does not decide it.
   const { readFileSync } = await import("node:fs");
   const newHour = () => { const p = join(gw, "wake.json"); const j = JSON.parse(readFileSync(p, "utf8")); j.times = []; writeFileSync(p, JSON.stringify(j)); };
@@ -157,7 +179,7 @@ try {
   await a.tick();
   check("a stop during the session: no write, and it is left for an attended session", (await deskRead(store, { id })).replies.length === 1 && wakeWaiting(gw).some((w) => w.item === id));
   check("while stopped nothing more is started", (await a.tick()) === "stopped");
-  rmSync(join(gw, "wake-stop"));
+  rmSync(join(gw, "wake-stop")); await wakeSetStopped(store, false);
 
   newHour(); launches = 0; id = await thread("request during the session");
   hook = async (pin) => { await deskReply(store, ASTRA, { id: pin.item, body: "One more thing, while you were writing." }); };
@@ -173,6 +195,51 @@ try {
   const fresh = waker();
   await fresh.tick(); await fresh.tick();
   check("a restart after the reply was committed starts nothing more", launches === 1 && (await deskRead(store, { id })).replies.filter((x) => x.unattended).length === 1);
+
+  // Two pollers, DIFFERENT items, one place left in the hour. Both have seen room; one may go.
+  { const p = join(gw, "wake.json"); const j = JSON.parse(readFileSync(p, "utf8")); const t = Date.now(); j.times = [t - 3000, t - 2000, t - 1000]; writeFileSync(p, JSON.stringify(j)); }
+  launches = 0;
+  const one = await thread("quota one"), two = await thread("quota two");
+  let letGo; hook = () => new Promise((r) => { letGo = r; });
+  const pa = a.tick();                       // a reserves and its worker pauses
+  await new Promise((r) => setTimeout(r, 300));
+  const whileRunning = await b.tick();       // b, with its own eligible item, is past its own look at the desk
+  hook = async () => {}; letGo(); await pa;
+  const afterwards = await b.tick();
+  const restarted = waker();
+  const afterRestart = await restarted.tick();
+  const j4 = JSON.parse(readFileSync(join(gw, "wake.json"), "utf8"));
+  check("two pollers, different items, three launches already this hour: one launch in total", launches === 1, `b while a ran: ${whileRunning}; b afterwards: ${afterwards}; after restart: ${afterRestart}`);
+  check("the other request waits, and the record names it", [afterwards, afterRestart].every((o) => o === "ceiling") && wakeLog(gw).some((l) => l.includes("sessions already started this hour") && (l.includes(one.slice(10)) || l.includes(two.slice(10)))));
+  check("four launches are on record for the hour after the restart", j4.times.length === 4, `times ${j4.times.length}`);
+
+  // Kill the gateway after the reply is committed and before its end line is written. A real process, a real kill.
+  newHour(); hook = async () => {};
+  await a.tick();                            // the request left waiting by the quota case is answered first
+  newHour(); launches = 0;
+  id = await thread("gateway killed after commit");
+  const childSrc = `
+    const at = (p) => import(${JSON.stringify(join(root, "dist"))} + "/" + p);
+    const { SurrealStore } = await at("engine/surreal.js");
+    const { deskFeedLocal, deskReplyUnattended } = await at("engine/desk.js");
+    const { wakeState } = await at("engine/wake-check.js");
+    const { Waker } = await at("gateway/wake.js");
+    const store = new SurrealStore({ url: "ws://127.0.0.1:${DBPORT}/rpc", httpUrl: "http://127.0.0.1:${DBPORT}", user: "probe", pass: "probe", ns: "probe", db: "probe" }, { skipSupervisorRegister: true });
+    await store.initialize();
+    const w = new Waker(${JSON.stringify(gw)}, "claude-code", { feed: (a) => deskFeedLocal(store, a), stopped: () => false, run: async (_p, _l, pin) => {
+      const item = (await deskFeedLocal(store, "claude-code")).find((i) => i.id === pin.item);
+      await deskReplyUnattended(store, { agent: "claude-code" }, { id: pin.item, body: "Committed just before the gateway died.", request: pin.request, revision: item.replies, generation: (await wakeState(store)).generation });
+      process.kill(process.pid, "SIGKILL");
+    } });
+    await w.tick();`;
+  writeFileSync(join(dir, "child.mjs"), childSrc);
+  const died = await new Promise((r) => { const c = spawn(process.execPath, [join(dir, "child.mjs")], { stdio: "ignore" }); c.on("exit", (code, sig) => r(sig ?? code)); });
+  const before = wakeLog(gw).filter((l) => l.includes(id.slice(10)));
+  const k1 = waker(); await k1.tick(); await k1.tick();
+  const lines = wakeLog(gw).filter((l) => l.includes(id.slice(10)));
+  item = await deskRead(store, { id });
+  check("the gateway process was killed after the commit, with a start line and no end line", died === "SIGKILL" && before.length === 1 && before[0].includes("start"), `exit ${died}; lines before: ${before.length}`);
+  check("after the restart: one reply, no relaunch, and the record reconciled as answered", item.replies.filter((x) => x.unattended).length === 1 && launches === 0 && lines.some((l) => l.includes("recovered") && l.endsWith("answered")), lines.map((l) => l.slice(25)).join(" | "));
 
   // The hourly ceiling, by itself: the fifth request in an hour waits, and says so.
   newHour(); launches = 0;

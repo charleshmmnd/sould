@@ -58,6 +58,7 @@ const NODE_TABLES = [
   "owner_use",
   "key_access",
   "sealed_note",
+  "wake_state",
 ];
 
 /** Edge tables (RELATION tables in schema.surql). */

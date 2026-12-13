@@ -28,8 +28,11 @@
  *   - A deferral is an answer that leaves the request open. When the session replies that an
  *     attended one is needed, the daemon stores that with the reply and the request stays on
  *     the waiting list, even across a crash or restart.
- *   - Two gateway processes cannot both start a session for one request: each try is
- *     reserved with an exclusively created file first.
+ *   - Two gateway processes cannot both start a session, for one request or for two: the
+ *     running place, the hour's count and the request are reserved together under one lock,
+ *     and each is checked again inside it.
+ *   - A gateway that dies during a session leaves no gap: the next pass reads the desk, writes
+ *     the missing end line, and starts nothing again for a request that was answered.
  *   - The record comes first: a line before a session starts, a line when it ends saying
  *     whether an answer now stands, and a line for everything left for an attended session.
  *   - The prompt is fixed text and one item id. Nothing another agent wrote is ever put in it.
@@ -49,6 +52,8 @@ export const MAX_TRIES = 2;
 const HANDLED_KEPT = 2000;
 const WAITING_KEPT = 100;
 const SESSIONS_KEPT = 20;
+/** Sessions this process is running right now, by owner token. Tells a live session from one a dead process left behind. */
+const LIVE = new Set();
 /** The whole prompt of an unattended session. Fixed words and one desk item id. */
 export function wakePrompt(item) {
     if (!/^desk_item:[A-Za-z0-9_]+$/.test(item))
@@ -100,7 +105,7 @@ export class Waker {
         }
         const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
         const arr = (v) => (Array.isArray(v) ? v : []);
-        return { baselined: raw.baselined === true, handled: arr(raw.handled), times: arr(raw.times), perItem: obj(raw.perItem), tries: obj(raw.tries), waiting: arr(raw.waiting) };
+        return { baselined: raw.baselined === true, handled: arr(raw.handled), times: arr(raw.times), perItem: obj(raw.perItem), tries: obj(raw.tries), waiting: arr(raw.waiting), ...(raw.running && typeof raw.running === "object" ? { running: raw.running } : {}) };
     }
     write(f) {
         mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -200,8 +205,16 @@ export class Waker {
             return "busy";
         this.running = true;
         try {
-            if ((this.deps.stopped ?? (() => existsSync(join(this.dir, "wake-stop"))))()) {
-                this.note("stopped: the stop file exists, nothing is started");
+            let halted;
+            try {
+                halted = await (this.deps.stopped ?? (() => existsSync(join(this.dir, "wake-stop"))))();
+            }
+            catch (e) {
+                this.note(`the stop switch could not be read, so nothing is started: ${e.message.slice(0, 120)}`);
+                return "feed-failed";
+            }
+            if (halted) {
+                this.note("stopped: unattended sessions are switched off, nothing is started");
                 return "stopped";
             }
             let items;
@@ -212,6 +225,7 @@ export class Waker {
                 this.note(`the desk could not be read: ${e.message.slice(0, 120)}`);
                 return "feed-failed";
             }
+            this.recover(items);
             const f = this.read();
             const all = pendingRequests(this.agent, items);
             if (!f.baselined) {
@@ -260,34 +274,116 @@ export class Waker {
                 if (!owed.length)
                     return "left";
             }
-            const recent = f.times.filter((t) => t > this.now() - 3600_000);
-            if (recent.length >= MAX_WAKES_PER_HOUR) {
+            const p = owed[owed.length - 1]; // the feed is newest first: the oldest waiting request goes first
+            const got = this.reserve(p);
+            if (got === "ceiling") {
                 this.note(`waiting, ${MAX_WAKES_PER_HOUR} sessions already started this hour: ${owed.map((e) => e.eventId).join(" ")}`);
                 return "ceiling";
             }
-            await this.session(owed[owed.length - 1]); // the feed is newest first: the oldest waiting request goes first
+            if (got !== "ok")
+                return got === "taken" ? "nothing" : "busy";
+            await this.session(p, got);
             return "ran";
         }
         finally {
             this.running = false;
         }
     }
-    async session(p) {
-        let f = this.read();
-        // Reserved first: another gateway that saw the same request starts nothing.
-        if (!this.claim(p.eventId, f.tries[p.eventId] ?? 0)) {
-            f.handled.push(p.eventId);
-            this.write(f);
-            this.record(`not started  ${p.eventId}  ${p.item}  another gateway process had already reserved it`);
-            return;
+    /**
+     * Reserve the one running place, a place in this hour's count, and this try of this request,
+     * all under one lock and all checked again inside it. Two gateway processes that each saw
+     * room a moment ago cannot both go on: the second finds the place taken, the hour full, or
+     * the request gone. The start line is written here, before anything is reserved.
+     */
+    reserve(p) {
+        const lock = join(this.dir, "wake", "lock");
+        mkdirSync(join(this.dir, "wake"), { recursive: true, mode: 0o700 });
+        let fd = -1;
+        for (let n = 0; n < 100 && fd < 0; n++) {
+            try {
+                fd = openSync(lock, "wx", 0o600);
+            }
+            catch (e) {
+                if (e.code !== "EEXIST")
+                    throw e;
+                // A lock is held for a few file operations. One older than ten seconds was left by a process that died.
+                try {
+                    if (Date.now() - statSync(lock).mtimeMs > 10_000)
+                        rmSync(lock, { force: true });
+                }
+                catch { /* it went away by itself */ }
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+            }
         }
-        // The record and the handled mark come next. If either cannot be written, nothing starts.
-        this.record(`start  ${p.eventId}  ${p.item}  request ${p.request} from ${p.from}`);
-        f.handled.push(p.eventId);
-        f.times = [...f.times.filter((t) => t > this.now() - 3600_000), this.now()];
-        f.perItem[p.item] = (f.perItem[p.item] ?? 0) + 1;
+        if (fd < 0)
+            return "busy";
+        try {
+            const f = this.read();
+            if (f.running && this.alive(f.running))
+                return "busy";
+            if (f.handled.includes(p.eventId))
+                return "taken";
+            if (f.times.filter((t) => t > this.now() - 3600_000).length >= MAX_WAKES_PER_HOUR)
+                return "ceiling";
+            if (!this.claim(p.eventId, f.tries[p.eventId] ?? 0)) {
+                f.handled.push(p.eventId);
+                this.write(f);
+                this.record(`not started  ${p.eventId}  ${p.item}  another gateway process had already reserved it`);
+                return "taken";
+            }
+            // The record comes first. If it cannot be written, nothing is reserved and nothing starts.
+            this.record(`start  ${p.eventId}  ${p.item}  request ${p.request} from ${p.from}`);
+            this.owner = `${process.pid}-${Math.random().toString(36).slice(2)}`;
+            LIVE.add(this.owner);
+            f.handled.push(p.eventId);
+            f.times = [...f.times.filter((t) => t > this.now() - 3600_000), this.now()];
+            f.perItem[p.item] = (f.perItem[p.item] ?? 0) + 1;
+            f.running = { eventId: p.eventId, item: p.item, request: p.request, pid: process.pid, owner: this.owner, at: this.now() };
+            this.write(f);
+            return "ok";
+        }
+        finally {
+            closeSync(fd);
+            rmSync(lock, { force: true });
+        }
+    }
+    owner = "";
+    /** Is the session this entry names still running? A dead process, a dead owner in this process, or one far past the time limit is not. */
+    alive(r) {
+        if (this.now() - r.at > SESSION_LIMIT_MS + 120_000)
+            return false;
+        if (r.pid === process.pid)
+            return LIVE.has(r.owner);
+        try {
+            process.kill(r.pid, 0);
+            return true;
+        }
+        catch {
+            return false;
+        }
+    }
+    /**
+     * A session a gateway process started and did not live to finish: its end line was never
+     * written. The desk says how it ended. One reply after the request means it answered, and
+     * nothing is started again for it; none means the request goes to an attended session.
+     */
+    recover(items) {
+        const f = this.read();
+        const r = f.running;
+        if (!r || this.alive(r))
+            return;
+        const item = items.find((x) => x.id === r.item);
+        const answered = answeredAfter(this.agent, item, r.request);
+        this.record(`end  ${r.eventId}  recovered: the gateway process that started this session stopped before it ended  ${!item ? "closed or gone" : answered ? "answered" : "not answered"}`);
+        if (item && !answered)
+            this.leave(f, r, "the gateway stopped during the unattended session");
+        delete f.running;
+        this.reconcile(f, items);
         this.write(f);
+    }
+    async session(p, _reserved) {
         this.lastNote = "";
+        let f;
         let res;
         try {
             res = await this.deps.run(wakePrompt(p.item), SESSION_LIMIT_MS, { item: p.item, request: p.request });
@@ -331,6 +427,9 @@ export class Waker {
         }
         if (after)
             this.reconcile(f, after);
+        if (f.running?.owner === this.owner)
+            delete f.running;
+        LIVE.delete(this.owner);
         this.write(f);
     }
 }

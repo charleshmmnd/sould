@@ -136,7 +136,9 @@ export declare function deskReply(store: DeskStore, actor: DeskActor, args: Reco
  * The check and the append are one statement. The reply lands only while the item still has
  * `revision` replies, is still open, and holds no unattended reply to the same request. So a
  * session that read the thread before an attended answer, a close, an agreement, a hand to
- * Charles, or another unattended answer loses: nothing of its is written. The reply judges
+ * Charles, or another unattended answer loses: nothing of its is written. The same statement
+ * reads the stop switch and its generation (wake_state:main), so a session that was running
+ * when a stop was committed loses too, also after a resume. The reply judges
  * nothing (verdict info), and the daemon stamps where it came from.
  */
 export declare function deskReplyUnattended(store: DeskStore, actor: DeskActor, args: {
@@ -144,6 +146,7 @@ export declare function deskReplyUnattended(store: DeskStore, actor: DeskActor, 
     body: unknown;
     request: number;
     revision: number;
+    generation: number;
     needsAttended?: boolean;
 }): Promise<DeskItem>;
 /** Does closing this item take Charles's own decision? */

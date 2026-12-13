@@ -234,6 +234,9 @@ DEFINE INDEX IF NOT EXISTS key_access_key ON key_access FIELDS key;
 
 -- 1.0: sealed notes (src/engine/sealed.ts). Deliberately not in `memory`: no embedding, no index,
 -- and nothing that searches or briefs reads this table.
+-- The waker's stop switch and generation (one row, wake_state:main). Read inside the unattended reply statement.
+DEFINE TABLE IF NOT EXISTS wake_state SCHEMALESS;
+
 DEFINE TABLE IF NOT EXISTS sealed_note SCHEMALESS;
 DEFINE FIELD IF NOT EXISTS created_at ON sealed_note TYPE datetime DEFAULT time::now();
 

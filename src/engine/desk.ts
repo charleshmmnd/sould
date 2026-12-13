@@ -384,12 +384,14 @@ export async function deskReply(store: DeskStore, actor: DeskActor, args: Record
  * The check and the append are one statement. The reply lands only while the item still has
  * `revision` replies, is still open, and holds no unattended reply to the same request. So a
  * session that read the thread before an attended answer, a close, an agreement, a hand to
- * Charles, or another unattended answer loses: nothing of its is written. The reply judges
+ * Charles, or another unattended answer loses: nothing of its is written. The same statement
+ * reads the stop switch and its generation (wake_state:main), so a session that was running
+ * when a stop was committed loses too, also after a resume. The reply judges
  * nothing (verdict info), and the daemon stamps where it came from.
  */
 export async function deskReplyUnattended(
   store: DeskStore, actor: DeskActor,
-  args: { id: unknown; body: unknown; request: number; revision: number; needsAttended?: boolean },
+  args: { id: unknown; body: unknown; request: number; revision: number; generation: number; needsAttended?: boolean },
 ): Promise<DeskItem> {
   const me = needActor(actor);
   const id = needId(args.id);
@@ -403,12 +405,13 @@ export async function deskReplyUnattended(
   await store.queryExec(
     `UPDATE ${id} SET replies += $reply, updated_at = time::now()
        WHERE array::len(replies) = $revision AND status IN ['open', 'claimed']
-         AND array::len(replies[WHERE unattended = true AND request = $request]) = 0`,
-    { reply, revision, request });
+         AND array::len(replies[WHERE unattended = true AND request = $request]) = 0
+         AND (wake_state:main.generation ?? 0) = $generation AND (wake_state:main.stopped ?? false) = false`,
+    { reply, revision, request, generation: Number.isInteger(args.generation) ? args.generation : -1 });
   const after = await load(store, id);
   const mine = after.replies[revision];
   if (!mine || mine.unattended !== true || mine.author !== me || mine.reply_id !== reply.reply_id || mine.request !== request) {
-    throw new DeskError(`not sent: ${id} changed after this session read it (it had ${revision} replies then, ${after.replies.length} now, status ${after.status}). Nothing was written.`);
+    throw new DeskError(`not sent: ${id} changed after this session read it (it had ${revision} replies then, ${after.replies.length} now, status ${after.status}), or unattended sessions were stopped meanwhile. Nothing was written.`);
   }
   return after;
 }
