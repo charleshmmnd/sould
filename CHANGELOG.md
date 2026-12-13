@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-13
+
 ### Changed (obligations and the Command Center, from Astra's review of 0.17.0)
 - **A claim names its target** (a version, a commit, a page address) and keeps the proof criteria as they stood when it was made. A verification has to name that target.
 - **A verification whose three parts say nothing is refused** ("pending", "n/a" and the like, or under 12 characters each), and so is the claim's text pasted in any number of times.
