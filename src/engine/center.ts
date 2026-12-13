@@ -219,8 +219,8 @@ export async function centerSnapshot(store: CenterStore, opts: { detail?: boolea
     if (detail) for (const o of stranded) needs.push({ kind: "obligation", id: o.id, text: `"${cut(o.title, 160)}": claimed done, and ${o.verifier || "no verifier"} cannot read its review now (no current access key, or its privacy rules exclude it), so nobody can check it`, since: iso(o.updated_at), next: "Name a verifier that is connected, issue it a key, or check it yourself" });
     else if (stranded.length) needs.push({ kind: "obligation", text: `${stranded.length} ${stranded.length === 1 ? "claim has" : "claims have"} no reviewer that can reach the desk now`, next: "Unlock to read" });
   }
-  // An outside agent that was sent a wake-up and has made no call since has not been woken,
-  // whatever its service answered. The gateway can only see that the event was accepted; this
+  // An outside agent that was sent a wake-up and has made no call since may not have been
+  // woken, whatever its service answered (2026-12-13: runs were created there, then queued or failed). The gateway can only see that the event was accepted; this
   // is the other half: nothing came back. Shown after ten minutes, so the owner need not guess.
   if (desk.ok && agents.ok) {
     for (const a of agents.rows) {
@@ -232,8 +232,8 @@ export async function centerSnapshot(store: CenterStore, opts: { detail?: boolea
       if (!unread.length) continue;
       const oldest = unread.map((i) => deskRow(i).updated).sort()[0]!;
       const mins = Math.floor((now - Date.parse(oldest)) / 60_000);
-      if (detail) needs.push({ kind: "desk", id: unread[0]!.id, text: `${a.agent} was sent a wake-up for ${unread.length === 1 ? `"${cut(unread[0]!.title, 120)}"` : `${unread.length} desk items`} and has made no call since (${mins} minutes). Its service took the wake-up; the agent did not start`, since: oldest, next: `Nudge ${a.agent} yourself, and look at its side for why it did not start` });
-      else needs.push({ kind: "desk", text: `${a.agent} was sent a wake-up ${mins} minutes ago and has not started`, next: "Nudge it, or unlock to read" });
+      if (detail) needs.push({ kind: "desk", id: unread[0]!.id, text: `${a.agent} was sent a wake-up for ${unread.length === 1 ? `"${cut(unread[0]!.title, 120)}"` : `${unread.length} desk items`} and no desk activity from it has been seen since (${mins} minutes). Its service took the wake-up; whether a run began there cannot be seen from here`, since: oldest, next: `Nudge ${a.agent} yourself, and look at its run history for queued or failed runs` });
+      else needs.push({ kind: "desk", text: `${a.agent} was sent a wake-up ${mins} minutes ago: no desk activity seen since`, next: "Nudge it, or unlock to read" });
     }
   }
   if (machine.ok) for (const w of machine.reading.warnings) needs.push({ kind: "machine", text: w, next: "Free space or stop a job before the next large write" });
