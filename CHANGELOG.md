@@ -4,6 +4,9 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+- Fixed, found by Astra reviewing 0.15.1: an event the receiver refused for good (HTTP 413) or that was too large to send was counted as sent. It is now counted as refused, is never retried, does not use the hourly allowance, and is logged as not delivered. A delivery is counted only when a receiver answers 2xx. One receiver's refusal no longer hides another receiver's failure, which is still retried.
+- New, switched off by default: the gateway can answer the newer MCP revision (2026-07-28), which ChatGPT asks for first on every connection with `server/discover`. Start the gateway with `SOULD_GATEWAY_MODERN=1` to turn it on. On, it answers discover, the tool list, a tool call and the three events methods without a handshake, under the same sign-in, key scope, access record and events rules as the older path, which keeps working beside it. Off, the gateway behaves exactly as before.
+
 ## [0.15.1] - 2026-12-12
 
 - The gateway writes one line per request to its log: the access key (or agent) and the method name. Nothing from the request body is written, and a method that is not a plain name is shown as "?". This is how to see whether another app asked for the event list or tried to subscribe.

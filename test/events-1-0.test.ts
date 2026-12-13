@@ -29,7 +29,9 @@ let keys: Record<string, { agent: string; scope: KeyScope }>;
 let answer: (url: string, body: string) => WebhookResult | Promise<WebhookResult>;
 let recordFails: boolean, logs: string[], feedScopes: string[];
 const echo = (_u: string, body: string): WebhookResult => { const b = JSON.parse(body) as { type?: string; challenge?: string }; return { status: 200, body: b.type === "verification" ? JSON.stringify({ challenge: b.challenge }) : "{}" }; };
+let bodyLimit: number | undefined;
 const hub = () => new EventHub(dir, {
+  get bodyLimit() { return bodyLimit; },
   post: async (url, headers, body) => { posts.push({ url, headers, body }); order.push("post"); return answer(url, body); },
   feed: async (_agent, scope) => { feedScopes.push(scope.key ?? ""); return feed; },
   record: async (_s, _a, it) => { if (recordFails) throw new Error("record down"); records.push(it); order.push("record"); },
@@ -42,7 +44,7 @@ const code = async (p: Promise<unknown>) => { try { await p; return 0; } catch (
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "sould-events-")); now = Date.UTC(2026, 11, 13, 1, 0, 0);
-  feed = [item()]; posts = []; records = []; order = []; logs = []; feedScopes = []; recordFails = false; answer = echo;
+  feed = [item()]; posts = []; records = []; order = []; logs = []; feedScopes = []; recordFails = false; answer = echo; bodyLimit = undefined;
   keys = { "astra-desk": { agent: "astra", scope: { memories: [], desk: [], standing: true, key: "astra-desk" } }, "astra-plain": { agent: "astra", scope: { memories: [], desk: ["desk_item:a1"], key: "astra-plain" } } };
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -372,5 +374,40 @@ describe("the request log", () => {
     expect(requestMethods({ method: "tools/call\nforged line: key astra-desk" })).toBe("?");
     expect(requestMethods({ method: { secret: "x" } })).toBe("?");
     expect(requestMethods(undefined)).toBe("?");
+  });
+});
+
+describe("a refusal is never counted as a delivery (found by Astra on 0.15.1)", () => {
+  const refuse413 = (u: string, body: string): WebhookResult => body.includes('"verification"') ? echo(u, body) : { status: 413, body: "" };
+  it("a receiver that answers 413 is not retried and not counted as sent", async () => {
+    answer = refuse413;
+    const h = hub(); await sub(h);
+    expect(await h.tick()).toEqual({ sent: 0, failed: 0, dropped: 0, refused: 1 });
+    expect(events()).toHaveLength(1);
+    expect(logs.join("\n")).toMatch(/refused for good and was not delivered/);
+    // terminal: later passes, and a restart, send nothing more for it
+    expect(await h.tick()).toEqual({ sent: 0, failed: 0, dropped: 0, refused: 0 });
+    expect(await hub().tick()).toEqual({ sent: 0, failed: 0, dropped: 0, refused: 0 });
+    expect(events()).toHaveLength(1);
+    // and it did not use up the hourly allowance a real delivery uses
+    const f = JSON.parse(readFileSync(join(dir, "subscriptions.json"), "utf8")) as { times: Record<string, number[]> };
+    expect(f.times["astra-desk"] ?? []).toHaveLength(0);
+  });
+  it("an event too large to send is refused here, never posted, and not counted as sent", async () => {
+    const h = hub(); await sub(h);
+    bodyLimit = 50;
+    expect(await h.tick()).toEqual({ sent: 0, failed: 0, dropped: 0, refused: 1 });
+    expect(events()).toHaveLength(0);
+    expect(await h.tick()).toEqual({ sent: 0, failed: 0, dropped: 0, refused: 0 });
+  });
+  it("a 2xx is still a delivery, and one receiver's 413 does not cancel another's 2xx or stop its retry", async () => {
+    const h = hub(); await sub(h, URL1); await sub(h, URL2);
+    answer = (u, body) => body.includes('"verification"') ? echo(u, body) : u === URL1 ? { status: 413, body: "" } : { status: 204, body: "" };
+    expect(await h.tick()).toEqual({ sent: 1, failed: 0, dropped: 0, refused: 0 });
+    feed = [item({ id: "desk_item:b2" })];
+    answer = (u, body) => body.includes('"verification"') ? echo(u, body) : u === URL1 ? { status: 413, body: "" } : { status: 503, body: "" };
+    expect(await h.tick()).toEqual({ sent: 0, failed: 1, dropped: 0, refused: 0 });
+    answer = (u, body) => u === URL1 ? { status: 413, body: "" } : { status: 200, body: "" };
+    expect(await h.tick()).toEqual({ sent: 1, failed: 0, dropped: 0, refused: 0 });
   });
 });

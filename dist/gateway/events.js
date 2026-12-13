@@ -242,7 +242,8 @@ export class EventHub {
     }
     /** One pass: drop what must be dropped, then send what is owed. Never runs twice at once. */
     async tick() {
-        const out = { sent: 0, failed: 0, dropped: 0 };
+        // sent = a receiver answered 2xx. refused = turned away for good and never retried. The two are never mixed.
+        const out = { sent: 0, failed: 0, dropped: 0, refused: 0 };
         if (this.ticking)
             return out;
         this.ticking = true;
@@ -298,7 +299,7 @@ export class EventHub {
                         out.failed++;
                         continue;
                     }
-                    let ok = false, gone = [];
+                    let ok = false, never = false, again = false, gone = [];
                     for (const s of subs) {
                         if (!this.read().subs[s.id])
                             continue; // unsubscribed while this pass ran
@@ -307,10 +308,10 @@ export class EventHub {
                             ok = true;
                         if (r === "gone")
                             gone.push(s.id);
-                        if (r === "never") {
-                            ok = true;
-                            this.say(`events: ${ev.eventId} was refused for good by the receiver`);
-                        }
+                        if (r === "never")
+                            never = true;
+                        if (r === "retry")
+                            again = true;
                     }
                     if (gone.length) {
                         const g = this.read();
@@ -322,6 +323,12 @@ export class EventHub {
                     if (ok) {
                         this.mark(key, ev.eventId, true);
                         out.sent++;
+                    }
+                    else if (never && !again) {
+                        // Too large, or the receiver said so. It will not be tried again, and it is not a delivery.
+                        this.say(`events: ${ev.eventId} was refused for good and was not delivered`);
+                        this.mark(key, ev.eventId, false);
+                        out.refused++;
                     }
                     else {
                         const g = this.read();
@@ -357,7 +364,7 @@ export class EventHub {
             data: { item_id: ev.item, reason: ev.reason, kind: ev.kind, title: ev.title, from: ev.from, reply_number: ev.replyNumber },
             cursor: null,
         });
-        if (Buffer.byteLength(body) > BODY_LIMIT)
+        if (Buffer.byteLength(body) > (this.deps.bodyLimit ?? BODY_LIMIT))
             return "never";
         for (let attempt = 0; attempt < 3; attempt++) {
             if (attempt)

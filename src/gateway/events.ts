@@ -116,6 +116,8 @@ export interface HubDeps {
   now?: () => number;
   log?: (msg: string) => void;
   wait?: (ms: number) => Promise<void>;
+  /** Largest event body sent, in bytes. Only tests set it. */
+  bodyLimit?: number;
 }
 
 /** Canonical JSON: the same arguments in any key order give the same text. */
@@ -243,8 +245,9 @@ export class EventHub {
   }
 
   /** One pass: drop what must be dropped, then send what is owed. Never runs twice at once. */
-  async tick(): Promise<{ sent: number; failed: number; dropped: number }> {
-    const out = { sent: 0, failed: 0, dropped: 0 };
+  async tick(): Promise<{ sent: number; failed: number; dropped: number; refused: number }> {
+    // sent = a receiver answered 2xx. refused = turned away for good and never retried. The two are never mixed.
+    const out = { sent: 0, failed: 0, dropped: 0, refused: 0 };
     if (this.ticking) return out;
     this.ticking = true;
     try {
@@ -275,16 +278,22 @@ export class EventHub {
           // The record comes first. If it cannot be written, nothing is sent.
           try { await this.deps.record({ ...live.scope, key }, live.agent, ev.item); }
           catch (e) { this.say(`events: delivery of ${ev.eventId} not recorded, so not sent: ${(e as Error).message}`); out.failed++; continue; }
-          let ok = false, gone: string[] = [];
+          let ok = false, never = false, again = false, gone: string[] = [];
           for (const s of subs) {
             if (!this.read().subs[s.id]) continue; // unsubscribed while this pass ran
             const r = await this.deliver(s, ev);
             if (r === "ok") ok = true;
             if (r === "gone") gone.push(s.id);
-            if (r === "never") { ok = true; this.say(`events: ${ev.eventId} was refused for good by the receiver`); }
+            if (r === "never") never = true;
+            if (r === "retry") again = true;
           }
           if (gone.length) { const g = this.read(); for (const id of gone) delete g.subs[id]; this.write(g); out.dropped += gone.length; }
           if (ok) { this.mark(key, ev.eventId, true); out.sent++; }
+          else if (never && !again) {
+            // Too large, or the receiver said so. It will not be tried again, and it is not a delivery.
+            this.say(`events: ${ev.eventId} was refused for good and was not delivered`);
+            this.mark(key, ev.eventId, false); out.refused++;
+          }
           else {
             const g = this.read();
             g.tries[ev.eventId] = (g.tries[ev.eventId] ?? 0) + 1;
@@ -314,7 +323,7 @@ export class EventHub {
       data: { item_id: ev.item, reason: ev.reason, kind: ev.kind, title: ev.title, from: ev.from, reply_number: ev.replyNumber },
       cursor: null,
     });
-    if (Buffer.byteLength(body) > BODY_LIMIT) return "never";
+    if (Buffer.byteLength(body) > (this.deps.bodyLimit ?? BODY_LIMIT)) return "never";
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) await this.wait(1000 * 4 ** (attempt - 1));
       const ts = Math.floor(this.now() / 1000);

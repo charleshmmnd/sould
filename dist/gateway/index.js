@@ -41,6 +41,7 @@ import { GatewayAuth, remoteAgentName } from "./auth.js";
 import { OwnerSessions, deskPage, lockPage, setupPage } from "./owner-page.js";
 import { z } from "zod";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
+import { isModern, modernAnswer } from "./modern.js";
 import { EventHub, EventError, eventCatalog, safePost, E_FORBIDDEN } from "./events.js";
 /** The first daemon version that applies per-agent access rules. */
 // Written in parts so the release script's stale-version sweep does not read this floor as a missed bump.
@@ -315,12 +316,33 @@ export function buildApp(opts) {
             const keyName = req.auth?.extra?.key;
             const scope = keyName ? { ...(req.auth?.extra?.scope ?? { memories: [], desk: [] }), key: keyName } : undefined;
             const who = keyName ? `${agent}#key-${keyName}` : agent;
-            server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gatewayTools(Boolean(scope)) }));
-            server.setRequestHandler(CallToolRequestSchema, async (r) => {
+            const toolCall = (name, args) => {
                 if (!sessions.has(who))
                     sessions.set(who, `gateway-${who.replace("#", "-")}-${randomUUID()}`);
-                return forwardToolCall(call, agent, sessions.get(who), r.params.name, (r.params.arguments ?? {}), scope);
-            });
+                return forwardToolCall(call, agent, sessions.get(who), name, args, scope);
+            };
+            // The newer revision, only when switched on: answered here, with the same tools, scope and events as below.
+            if (opts.modern && isModern(req.body, req.headers ?? {})) {
+                const guard = async (run) => { if (!hub)
+                    throw new EventError(E_FORBIDDEN, "Events are not offered here."); return run(); };
+                const out = await modernAnswer(req.body, {
+                    version: GATEWAY_VERSION, offersEvents,
+                    tools: () => gatewayTools(Boolean(scope)),
+                    callTool: toolCall,
+                    events: {
+                        "events/list": () => guard(() => ({ events: offersEvents ? eventCatalog() : [] })),
+                        "events/subscribe": (p) => guard(() => hub.subscribe(keyName, p)),
+                        "events/unsubscribe": (p) => guard(() => hub.unsubscribe(keyName, p)),
+                    },
+                });
+                if (out.body === undefined)
+                    res.status(out.status).end();
+                else
+                    res.status(out.status).json(out.body);
+                return;
+            }
+            server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gatewayTools(Boolean(scope)) }));
+            server.setRequestHandler(CallToolRequestSchema, async (r) => toolCall(r.params.name, (r.params.arguments ?? {})));
             const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
             res.on("close", () => { void transport.close(); void server.close(); });
             await server.connect(transport);
@@ -415,7 +437,10 @@ async function main() {
     }
     const call = (method, params) => ipc.call(method, params, 120_000);
     const events = makeEventHub(dir, auth, call);
-    const app = buildApp({ auth, call, issuer, port, events, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
+    const modern = process.env.SOULD_GATEWAY_MODERN === "1";
+    if (modern)
+        console.error("[gateway] the 2026-07-28 revision (server/discover) is switched on");
+    const app = buildApp({ auth, call, issuer, port, events, modern, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
     // Every 15 seconds: send what is owed to subscribers, drop what must be dropped.
     setInterval(() => { void events.tick().catch((e) => log.error(`[gateway] events pass failed: ${e.message}`)); }, 15_000).unref?.();
     app.listen(port, "127.0.0.1", () => {

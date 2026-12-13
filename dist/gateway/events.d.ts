@@ -89,6 +89,8 @@ export interface HubDeps {
     now?: () => number;
     log?: (msg: string) => void;
     wait?: (ms: number) => Promise<void>;
+    /** Largest event body sent, in bytes. Only tests set it. */
+    bodyLimit?: number;
 }
 /** Canonical JSON: the same arguments in any key order give the same text. */
 export declare function canonical(v: unknown): string;
@@ -124,6 +126,7 @@ export declare class EventHub {
         sent: number;
         failed: number;
         dropped: number;
+        refused: number;
     }>;
     private mark;
     /** One event to one subscription: the same id and body on every attempt, a fresh timestamp and signature. */
