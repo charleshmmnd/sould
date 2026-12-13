@@ -363,3 +363,14 @@ describe("events over the gateway's own HTTP", () => {
     expect((await rpc("astra-plain", "events/unsubscribe", subArgs)).json.result).toEqual({});
   });
 });
+
+describe("the request log", () => {
+  it("shows method names and nothing from the body", async () => {
+    const { requestMethods } = await import("../src/gateway/index.js");
+    expect(requestMethods({ method: "events/subscribe", params: { delivery: { secret: "whsec_private" } } })).toBe("events/subscribe");
+    expect(requestMethods([{ method: "tools/list" }, { method: "tools/call", params: { arguments: { body: "private text" } } }])).toBe("tools/list, tools/call");
+    expect(requestMethods({ method: "tools/call\nforged line: key astra-desk" })).toBe("?");
+    expect(requestMethods({ method: { secret: "x" } })).toBe("?");
+    expect(requestMethods(undefined)).toBe("?");
+  });
+});

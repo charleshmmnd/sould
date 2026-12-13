@@ -134,6 +134,12 @@ export function makeEventHub(dir: string, auth: GatewayAuth, call: DaemonCall, p
   });
 }
 
+/** The method names in a request body, for the log. Anything that is not a plain method name is shown as "?". */
+export function requestMethods(body: unknown): string {
+  const one = (b: unknown) => { const m = (b as { method?: unknown } | null)?.method; return typeof m === "string" && /^[A-Za-z0-9_\/.-]{1,60}$/.test(m) ? m : "?"; };
+  return Array.isArray(body) ? body.slice(0, 20).map(one).join(", ") || "?" : one(body);
+}
+
 export function buildApp(opts: GatewayOpts) {
   const { auth, call, issuer } = opts;
   const ownerSessions = new OwnerSessions();
@@ -253,6 +259,8 @@ export function buildApp(opts: GatewayOpts) {
   app.post("/mcp", bearer, async (req: { body: unknown; auth?: { extra?: { agent?: string; scope?: KeyScope; key?: string } } }, res: { on(ev: string, fn: () => void): void; headersSent: boolean; status(n: number): { json(b: unknown): void } }) => {
     const agent = remoteAgentName(req.auth?.extra?.agent);
     try {
+      // One line per request: who asked and which method. Never the body, so no memory text or secret reaches the log.
+      console.error(`[gateway] ${new Date().toISOString().slice(0, 19)}Z ${req.auth?.extra?.key ? `key ${req.auth.extra.key}` : `agent ${agent}`}: ${requestMethods(req.body)}`);
       // Events are advertised only where they can be used: a standing key, on a gateway that has a hub.
       const hub = opts.events;
       const offersEvents = Boolean(hub && req.auth?.extra?.key && req.auth.extra.scope?.standing === true);

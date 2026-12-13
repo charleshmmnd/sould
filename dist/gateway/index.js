@@ -135,6 +135,11 @@ export function makeEventHub(dir, auth, call, post = safePost) {
         log: (m) => log.warn(`[gateway] ${m}`),
     });
 }
+/** The method names in a request body, for the log. Anything that is not a plain method name is shown as "?". */
+export function requestMethods(body) {
+    const one = (b) => { const m = b?.method; return typeof m === "string" && /^[A-Za-z0-9_\/.-]{1,60}$/.test(m) ? m : "?"; };
+    return Array.isArray(body) ? body.slice(0, 20).map(one).join(", ") || "?" : one(body);
+}
 export function buildApp(opts) {
     const { auth, call, issuer } = opts;
     const ownerSessions = new OwnerSessions();
@@ -285,6 +290,8 @@ export function buildApp(opts) {
     app.post("/mcp", bearer, async (req, res) => {
         const agent = remoteAgentName(req.auth?.extra?.agent);
         try {
+            // One line per request: who asked and which method. Never the body, so no memory text or secret reaches the log.
+            console.error(`[gateway] ${new Date().toISOString().slice(0, 19)}Z ${req.auth?.extra?.key ? `key ${req.auth.extra.key}` : `agent ${agent}`}: ${requestMethods(req.body)}`);
             // Events are advertised only where they can be used: a standing key, on a gateway that has a hub.
             const hub = opts.events;
             const offersEvents = Boolean(hub && req.auth?.extra?.key && req.auth.extra.scope?.standing === true);
