@@ -71,6 +71,7 @@ export async function scopedCall(store, scope, agent, tool, args, run, onError =
         onError("key access not recorded", err);
         return { content: [{ type: "text", text: UNRECORDED }] };
     }
-    // The answer that goes out is the text alone. What was noted for the record stays here.
-    return { content: out.content };
+    // The answer that goes out is the text alone, marked as recorded. The gateway passes on
+    // nothing from a key call that lacks the mark.
+    return { content: out.content, recorded: true };
 }

@@ -13,6 +13,7 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ### Changed
 - A tool an access key does not have is still refused at the gateway without running, and the attempt now goes on the access record.
+- The gateway passes on a key call's answer only when the daemon marked it as recorded, and needs daemon 0.14.0 or newer to start. An older daemon that takes over mid-run gets nothing through on a key.
 
 ## [0.13.1] - 2026-12-12
 

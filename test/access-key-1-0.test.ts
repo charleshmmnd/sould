@@ -150,8 +150,8 @@ describe("the key at the gateway", () => {
   });
   it("a call on a key reaches the daemon with its scope, and only for the two tools", async () => {
     const sent: Array<{ method: string; params: Record<string, unknown> }> = [];
-    const call: DaemonCall = async (method, params) => { sent.push({ method, params }); return { content: [{ type: "text", text: "ok" }] }; };
-    await forwardToolCall(call, "astra", "s1", "recall", { query: "anything" }, scope);
+    const call: DaemonCall = async (method, params) => { sent.push({ method, params }); return { content: [{ type: "text", text: "ok" }], recorded: true } as never; };
+    expect((await forwardToolCall(call, "astra", "s1", "recall", { query: "anything" }, scope)).content[0]!.text).toBe("ok");
     expect(sent[0]!.params.scope).toEqual(scope);
     for (const tool of ["record_finding", "supersede", "import_memories", "owner_approval"]) {
       expect((await forwardToolCall(call, "astra", "s1", tool, {}, scope)).content[0]!.text).toContain("does not include");

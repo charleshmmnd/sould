@@ -19,6 +19,7 @@
  * Environment: SOULD_GATEWAY_PORT (default 19780), SOULD_GATEWAY_PUBLIC_URL (https address the
  * outside world uses, when exposed), SOULD_GATEWAY_DIR (default ~/.sould/gateway).
  */
+import { UNRECORDED } from "../engine/access-log.js";
 import { homedir } from "node:os";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,7 +41,7 @@ import { GatewayAuth, remoteAgentName } from "./auth.js";
 import { OwnerSessions, deskPage, lockPage, setupPage } from "./owner-page.js";
 /** The first daemon version that applies per-agent access rules. */
 // Written in parts so the release script's stale-version sweep does not read this floor as a missed bump.
-export const MIN_DAEMON_VERSION = [0, 13, 0].join(".");
+export const MIN_DAEMON_VERSION = [0, 14, 0].join(".");
 /** The installed package version, read from package.json so it never goes stale. */
 export const GATEWAY_VERSION = (() => {
     try {
@@ -96,7 +97,12 @@ export async function forwardToolCall(call, agentRaw, sessionId, name, args, sco
             catch { /* the refusal stands either way */ }
             return text(`This access key does not include the ${name} tool.`);
         }
-        return call(method, { sessionId, agent, model: "", args, scope });
+        // The daemon marks an answer it has written to the access record. An answer without the
+        // mark (an older daemon took over, say) is not passed on.
+        const out = await call(method, { sessionId, agent, model: "", args, scope });
+        if (out?.recorded !== true || !Array.isArray(out.content))
+            return text(UNRECORDED);
+        return { content: out.content };
     }
     if (!RESTRICTED_AGENT_TOOLS.has(name) || !method)
         return text(`The ${name} tool is not offered through the gateway.`);
@@ -325,7 +331,7 @@ async function main() {
     await ipc.connect();
     const hs = await ipc.handshake({ pid: process.pid, version: GATEWAY_VERSION, sessionId: `gateway-${process.pid}` });
     if (!versionAtLeast(hs.daemonVersion, MIN_DAEMON_VERSION)) {
-        throw new Error(`The running Sould daemon is ${hs.daemonVersion}. The gateway needs ${MIN_DAEMON_VERSION} or newer, because older daemons do not check owner approvals. Restart Claude Code so the new daemon takes over, then start the gateway again.`);
+        throw new Error(`The running Sould daemon is ${hs.daemonVersion}. The gateway needs ${MIN_DAEMON_VERSION} or newer, because older daemons do not check owner approvals or record what an access key does. Restart Claude Code so the new daemon takes over, then start the gateway again.`);
     }
     const issueId = flag("--issue-key");
     if (issueId !== null) {

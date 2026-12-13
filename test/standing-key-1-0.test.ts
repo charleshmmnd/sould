@@ -356,6 +356,18 @@ describe("the standing key at the gateway", () => {
     const down = (async (method: string) => { if (method === "key.refused") throw new Error("down"); return { content: [{ type: "text", text: "RAN" }] }; }) as unknown as DaemonCall;
     expect((await forwardToolCall(down, "astra", "s", "record_finding", {}, STANDING)).content[0]!.text).toMatch(/does not include/);
   });
+  it("an answer the daemon did not mark as recorded is not passed on", async () => {
+    // An older daemon answers a key call without recording it. The gateway holds the answer back.
+    const old = (async () => ({ content: [{ type: "text", text: "the map has 147 paths" }] })) as unknown as DaemonCall;
+    const out = await forwardToolCall(old, "astra", "s", "recall", { query: "x" }, STANDING);
+    expect(out.content[0]!.text).toBe(UNRECORDED);
+    for (const mark of ["true", 1, {}]) {
+      const almost = (async () => ({ content: [{ type: "text", text: "147" }], recorded: mark })) as unknown as DaemonCall;
+      expect((await forwardToolCall(almost, "astra", "s", "recall", { query: "x" }, STANDING)).content[0]!.text).toBe(UNRECORDED);
+    }
+    const now = (async () => scopedCall(db, STANDING, "astra", "desk", { action: "list" }, () => handleDesk(state(), as("astra", STANDING), { action: "list" }))) as unknown as DaemonCall;
+    expect((await forwardToolCall(now, "astra", "s", "desk", { action: "list" }, STANDING)).content[0]!.text).toBe("This access key covers no desk items.");
+  });
   it("a stored key cannot be made standing by anything but the exact flag", () => {
     const auth = new GatewayAuth(dir);
     auth.issueKey("astra-one", "astra", { memories: ["memory:gen1"], desk: [], standing: "true" }, "owner_approval:a1");

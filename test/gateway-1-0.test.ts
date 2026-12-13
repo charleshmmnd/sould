@@ -29,7 +29,7 @@ describe("small rules", () => {
     expect(tools.filter((t) => (t.annotations as { readOnlyHint: boolean }).readOnlyHint).map((t) => t.name)).toEqual(["recall"]);
   });
   it("compares daemon versions", () => {
-    expect(MIN_DAEMON_VERSION).toMatch(/^0\.13\.\d+$/);
+    expect(MIN_DAEMON_VERSION).toMatch(/^0\.14\.\d+$/);
     expect(versionAtLeast(MIN_DAEMON_VERSION, MIN_DAEMON_VERSION)).toBe(true);
     expect(versionAtLeast("1.0.0", MIN_DAEMON_VERSION)).toBe(true);
     expect(versionAtLeast("0.11.9", MIN_DAEMON_VERSION)).toBe(false);
@@ -70,7 +70,7 @@ describe("the whole sign-in, over HTTP", () => {
     setOwnerKeyForTests(new OwnerKey(ownerKeyDir));
     const call: DaemonCall = async (method, params) => {
       if (method === "owner.page") return (await handleOwnerPage({ store: ownerStore } as unknown as GlobalPluginState, {} as SessionState, (params as { args: Record<string, unknown> }).args)) as never;
-      calls.push({ method, params }); return { content: [{ type: "text", text: `daemon answered ${method}` }] };
+      calls.push({ method, params }); return { content: [{ type: "text", text: `daemon answered ${method}` }], ...(params.scope ? { recorded: true } : {}) } as never;
     };
     // Port 0: the system picks a free one, then the app is rebuilt with the right issuer.
     const probe = buildApp({ auth, call, issuer: new URL("http://127.0.0.1:1"), port: 0 }).listen(0, "127.0.0.1");
