@@ -24,6 +24,9 @@ export declare const EVENT_NAME = "desk.waiting";
 export declare const MAX_EVENTS_PER_ITEM = 8;
 export declare const MAX_EVENTS_PER_HOUR = 20;
 export declare const MAX_ATTEMPTS = 5;
+/** An event the agent has not answered is sent again after this long, this many times at most. */
+export declare const REMIND_AFTER_MS: number;
+export declare const MAX_REMINDERS = 2;
 export declare const MAX_SUBSCRIPTIONS_PER_KEY = 4;
 export declare const DEFAULT_TTL_MS: number;
 export declare const MAX_TTL_MS: number;
@@ -48,7 +51,7 @@ export interface FeedItem {
 export interface WaitingEvent {
     eventId: string;
     item: string;
-    reason: "assigned" | "reply";
+    reason: "assigned" | "reply" | "reminder";
     replyNumber: number;
     from: string;
     kind: string;
@@ -59,6 +62,15 @@ export interface WaitingEvent {
  * another agent wrote: the item itself, or the latest reply. Never for the agent's own writing.
  */
 export declare function eventsOwed(agent: string, items: FeedItem[]): WaitingEvent[];
+/**
+ * The reminder owed for an event that was accepted and never answered, or null.
+ *
+ * 2026-12-13: the receiver accepted wake-ups and its runs then failed or never began, so one
+ * delivery was not enough. An event is still in `owed` only while the item waits on the agent,
+ * so an answer ends the reminders by itself. A note asks for no answer and an agreed item is
+ * settled: neither is reminded. Bounded: MAX_REMINDERS per event, each REMIND_AFTER_MS apart.
+ */
+export declare function reminderOwed(ev: WaitingEvent, status: string, sent: Set<string>, sentAt: Record<string, number>, now: number): WaitingEvent | null;
 export interface Subscription {
     id: string;
     key: string;
