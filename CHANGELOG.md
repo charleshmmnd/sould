@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-13
+
 ### Fixed
 - **A read was counted as an answer.** On 2026-12-13 the other model woke, read the item, wrote nothing, and the Command Center showed nothing waiting while the owner looked at two idle screens. The warning now stays until the agent writes on the item, and says which it was: "it looked at the desk and wrote nothing" or "no desk activity seen since".
 

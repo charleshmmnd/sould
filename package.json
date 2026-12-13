@@ -1,6 +1,6 @@
 {
   "name": "sould",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Graph-backed persistent memory engine for Claude Code. SurrealDB + BGE-M3 vector embeddings that learn across sessions.",
   "type": "module",
   "license": "MIT",
