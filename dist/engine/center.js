@@ -15,6 +15,7 @@ import { accessFor, mayRead } from "./access.js";
 import { DESK_MAX_ROUNDS } from "./desk.js";
 import { OBLIGATION_OWED, UNVERIFIED_ALERT_MS, askedBy, unverifiedSince } from "./obligations.js";
 import { readMachine } from "./resources.js";
+import { readReadings, span } from "./readings.js";
 /** How long an outside agent may leave work it was told about unread before the owner is shown it. */
 export const SILENT_AFTER_MS = 10 * 60_000;
 const iso = (v) => {
@@ -240,13 +241,47 @@ export async function centerSnapshot(store, opts = {}) {
     if (machine.ok)
         for (const w of machine.reading.warnings)
             needs.push({ kind: "machine", text: w, next: "Free space or stop a job before the next large write" });
+    // Readings: what local jobs reported. The first thing said about each is whether it is still arriving.
+    const readings = await source(async () => {
+        const r = readReadings({ dir: opts.readingsDir, now, enroll: true });
+        const n = (st) => r.rows.filter((x) => x.state === st).length;
+        return {
+            fresh: n("fresh"), warn: n("warn"), stale: n("stale"), unreadable: n("unreadable"), missing: n("missing"), skipped: r.skipped, ledgerProblem: r.ledgerProblem,
+            // Without the owner's session: that a reading exists, what kind, how old, and its state. Its words need the session.
+            rows: r.rows.map((x) => (detail ? x : { id: x.id, name: x.name, kind: x.kind, state: x.state, at: x.at, ageS: x.ageS, goodForS: x.goodForS })),
+            all: r.rows,
+        };
+    });
+    if (!readings.ok)
+        needs.push({ kind: "reading", text: `readings could not be read: ${readings.error}`, next: "Nothing is known about the server, jobs, deploys or backups right now. This is not the same as all well." });
+    else {
+        for (const x of readings.all) {
+            if (x.state === "stale")
+                needs.push({ kind: "reading", text: `The ${x.name} reading stopped arriving ${span(x.ageS)} ago (it was good for ${span(x.goodForS)})`, since: x.at, next: "Its collector has gone quiet. What it last said is no longer evidence" });
+            else if (x.state === "missing")
+                needs.push({ kind: "reading", text: `The ${x.name} reading is missing: its file is gone and it was never retired${x.at ? ` (last heard ${span(x.ageS)} ago)` : ""}`, since: x.at || undefined, next: "Nothing is known about it now. Restore its collector, or retire it on purpose" });
+            else if (x.state === "unreadable")
+                needs.push({ kind: "reading", text: `The reading file ${x.file} cannot be used: ${x.problem}`, next: "Fix or remove the file; until then nothing is known from it" });
+            else if (x.state === "warn")
+                needs.push({ kind: "reading", text: detail ? `${x.name}: ${x.warnings[0] ?? (x.ok ? x.summary : `not ok. ${x.summary}`)}` : `The ${x.name} reading reports a problem`, since: x.at, next: detail ? (x.warnings.length > 1 ? `and ${x.warnings.length - 1} more on the reading` : "See the reading") : "Unlock to read" });
+        }
+        if (readings.ledgerProblem)
+            needs.push({ kind: "reading", text: readings.ledgerProblem, next: "A source that disappears may go unnoticed until this is fixed" });
+        if (readings.skipped)
+            needs.push({ kind: "reading", text: `${readings.skipped} reading ${readings.skipped === 1 ? "file was" : "files were"} not read: the folder holds more than the page reads`, next: "Remove readings that are no longer written" });
+    }
+    const have = new Set(readings.ok ? readings.all.filter((x) => x.state !== "unreadable").map((x) => x.kind) : []);
+    if (readings.ok)
+        delete readings.all;
+    const planned = [
+        ["server", "The server: disk, memory and load are read only on the server itself"],
+        ["gpu", "Local GPU"],
+        ["recording", "Recording jobs (queued, running, stalled, failed)"],
+        ["deploy", "Deploy status per site (what is live against what is committed)"],
+        ["backup", "Last backup and last verified restore"],
+    ];
     return {
-        at: new Date(now).toISOString(), detail, approvals, desk, obligations, agents, memory, waker, machine, needs,
-        notConnected: [
-            "The server (VPS): disk, memory and load are read only on the server itself",
-            "Local GPU and recording jobs",
-            "Deploy status per site (what is live against what is committed)",
-            "Last backup and last verified restore",
-        ],
+        at: new Date(now).toISOString(), detail, approvals, desk, obligations, agents, memory, waker, machine, readings, needs,
+        notConnected: planned.filter(([k]) => !have.has(k)).map(([, t]) => t),
     };
 }

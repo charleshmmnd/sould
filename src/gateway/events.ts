@@ -282,6 +282,8 @@ export class EventHub {
           for (const s of subs) {
             if (!this.read().subs[s.id]) continue; // unsubscribed while this pass ran
             const r = await this.deliver(s, ev);
+            // One line per subscription: with two of them, "handed" alone does not say which one took it (2026-12-13).
+            this.say(`events: ${ev.eventId} to ${s.id.slice(0, 10)}: ${r === "ok" ? "accepted" : r === "gone" ? "subscription gone" : r === "never" ? "refused for good" : "not accepted, will retry"}`);
             if (r === "ok") ok = true;
             if (r === "gone") gone.push(s.id);
             if (r === "never") never = true;

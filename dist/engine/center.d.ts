@@ -13,6 +13,7 @@
  */
 import { type DeskStore } from "./desk.js";
 import { type MachineReading } from "./resources.js";
+import { type ReadingRow } from "./readings.js";
 export type CenterStore = DeskStore;
 /** One source's answer: read, with its data, or not read, with why. */
 export type Source<T> = ({
@@ -24,7 +25,7 @@ export type Source<T> = ({
     error: string;
 };
 export interface CenterNeed {
-    kind: "approval" | "desk" | "obligation" | "waker" | "machine";
+    kind: "approval" | "desk" | "obligation" | "waker" | "machine" | "reading";
     id?: string;
     text: string;
     since?: string;
@@ -128,6 +129,16 @@ export interface CenterSnapshot {
     machine: Source<{
         reading: MachineReading;
     }>;
+    /** What local jobs reported about things Sould cannot measure itself: a server, a GPU job, a deploy, a backup. */
+    readings: Source<{
+        fresh: number;
+        warn: number;
+        stale: number;
+        unreadable: number;
+        missing: number;
+        skipped: number;
+        rows: Array<Pick<ReadingRow, "id" | "name" | "kind" | "state" | "at" | "ageS" | "goodForS"> & Partial<ReadingRow>>;
+    }>;
     needs: CenterNeed[];
     /** Sources that are part of the plan and have no reading inside Sould. Said, never faked. */
     notConnected: string[];
@@ -137,4 +148,5 @@ export declare function centerSnapshot(store: CenterStore, opts?: {
     now?: number;
     machine?: () => MachineReading;
     keyAgents?: string[];
+    readingsDir?: string;
 }): Promise<CenterSnapshot>;

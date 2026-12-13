@@ -101,6 +101,9 @@ function count(node,to){var from=Number(node.dataset.v||0);node.dataset.v=to;if(
 function clear(n){while(n.firstChild)n.removeChild(n.firstChild)}
 function post(path,data){var b=new URLSearchParams(data||{});return fetch(path,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded","x-center-session":S},body:b}).then(function(r){return r.json()})}
 function say(m){$("msg").textContent=m||""}
+function dur(s){s=Number(s)||0;if(s<90)return Math.round(s)+" s";if(s<5400)return Math.round(s/60)+" min";if(s<129600)return Math.round(s/3600)+" h";return Math.round(s/86400)+" days"}
+// A page that cannot refresh still ages what it shows: a reading past its time is no longer shown as arriving.
+function expire(d){if(!d||!d.readings||!d.readings.ok)return;var n=0;d.readings.rows.forEach(function(r){if((r.state==="fresh"||r.state==="warn")&&r.at&&(Date.now()-Date.parse(r.at))/1000>r.goodForS){if(r.state==="fresh")d.readings.fresh--;else d.readings.warn--;d.readings.stale++;r.state="stale";n++}});return n}
 function down(src){return el("div","down","Could not be read: "+(src&&src.error||"no answer")+". Not the same as nothing.")}
 function tag(cls,text){return el("span","tag "+cls,text)}
 function num(parent,n,label,cls){var d=el("div","num "+(cls||""));var b=el("b");b.textContent=n;d.appendChild(b);d.appendChild(el("span","",label));parent.appendChild(d)}
@@ -165,14 +168,25 @@ function draw(d){
  else{if(w.notLive===null)nb.appendChild(el("div","empty","No not-live list on this machine."));else if(w.notLive&&w.notLive.error)nb.appendChild(el("div","down","The not-live list could not be read: "+w.notLive.error));
   else{var ul3=el("ul");(w.notLive||[]).forEach(function(e){item(ul3,e.what,"ships: "+e.ships+(e.since?" · since "+e.since:""),[["warn","not live"]])});if(!ul3.firstChild)nb.appendChild(el("div","empty","Everything committed is live."));nb.appendChild(ul3)}
   var h=el("h2","","");h.textContent="The waker's record";h.style.marginTop="16px";nb.appendChild(h);var pre=el("pre","log",(w.wakeLog||[]).join("\\n")||"No unattended session has been started.");nb.appendChild(pre)}
+ // ---- readings
+ var rd=$("rdBody");clear(rd);
+ if(!d.readings||!d.readings.ok)rd.appendChild(down(d.readings||{error:"this gateway is older than the page"}));
+ else if(!d.readings.rows.length)rd.appendChild(el("div","empty","No job on this machine writes a reading yet. A reading is one small file in the readings folder; see scripts/sould-reading.mjs."));
+ else{var n4=el("div","nums");num(n4,d.readings.fresh,"arriving","ok");num(n4,d.readings.warn,"reporting a problem",d.readings.warn?"warn":"");num(n4,d.readings.stale,"stopped arriving",d.readings.stale?"hot":"");num(n4,d.readings.missing||0,"missing",d.readings.missing?"hot":"");num(n4,d.readings.unreadable,"unreadable",d.readings.unreadable?"hot":"");rd.appendChild(n4);
+  var ul4=el("ul");d.readings.rows.forEach(function(r){var tag=r.state==="fresh"?["ok","arriving"]:r.state==="warn"?["warn","problem"]:r.state==="stale"?["hot","stopped arriving"]:r.state==="missing"?["hot","missing"]:["hot","unreadable"];
+   var sub=r.id+" · "+r.kind+" · "+(r.at?(r.state==="missing"?"last heard ":"read ")+ago(r.at):"no time")+(r.state==="unreadable"||r.state==="missing"?(r.problem?" · "+r.problem:""):" · good for "+dur(r.goodForS));
+   if(det&&r.state!=="unreadable"&&r.state!=="missing"){sub+=" · "+(r.state==="stale"?"LAST SAID: ":"")+r.summary;(r.facts||[]).forEach(function(f){sub+=" · "+f.label+": "+f.value});(r.warnings||[]).forEach(function(x){sub+=" · WARNING: "+x})}
+   var li4=item(ul4,r.name,sub,[tag]);if(r.state==="stale")li4.style.opacity=".62"});rd.appendChild(ul4);
+  if(!det)lockedNote(rd,"what each reading says")}
  var nc=$("ncBody");clear(nc);(d.notConnected||[]).forEach(function(t){item(nc,t,"No reading reaches Sould, so nothing is shown.",[["dim","not connected"]])});
  // ---- controls
  $("wakeStop").style.display=det&&d.waker.ok&&!d.waker.stopped?"":"none";$("wakeGo").style.display=det&&d.waker.ok&&d.waker.stopped?"":"none";
  $("ctlNote").textContent=det?"":"Unlock to use the controls.";
 }
+var D=null;
 function stamp(ok,d){var s=$("stamp"),p=$("pulse");if(ok){failed=0;last=Date.now();s.className="stamp";s.textContent="";s.appendChild(document.createTextNode("read "));s.appendChild(el("b","",new Date(d.at).toLocaleTimeString()));s.appendChild(document.createTextNode(d.detail?" · unlocked":" · counts only"));p.className="pulse";void p.offsetWidth;p.className="pulse beat"}
  else{failed++;s.className="stamp stale";s.textContent="NO READING"+(last?" since "+new Date(last).toLocaleTimeString():"")+". What is on the page is old.";p.className="pulse flat"}}
-function load(){return fetch("/center/data",{headers:{"x-center-session":S},cache:"no-store"}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(d){if(S&&!d.detail){S="";say("Locked after fifteen minutes. Type your passphrase to unlock again.")}draw(d);stamp(true,d)}).catch(function(){stamp(false)})}
+function load(){return fetch("/center/data",{headers:{"x-center-session":S},cache:"no-store"}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(d){if(S&&!d.detail){S="";say("Locked after fifteen minutes. Type your passphrase to unlock again.")}D=d;draw(d);stamp(true,d)}).catch(function(){stamp(false);if(D&&expire(D))draw(D)})}
 function decide(id,decision){post("/center/decide",{id:id,decision:decision}).then(function(o){say(o.ok?(decision==="approve"?"Approved.":"Denied."):(o.error||"Not recorded."));load()}).catch(function(){say("Not recorded: no answer.")})}
 $("lockForm").onsubmit=function(e){e.preventDefault();var p=$("pass").value;$("pass").value="";post("/center/open",{passphrase:p}).then(function(o){if(o.ok){S=o.s;say("")}else say(o.error||"Not opened.");load()}).catch(function(){say("No answer.")})};
 $("lockBtn").onclick=function(){post("/center/close",{}).then(function(){S="";say("Locked.");load()})};
@@ -208,7 +222,8 @@ export function centerPage() {
  <div class="panel third"><h2>This machine</h2><div id="macBody"></div></div>
  <div class="panel third"><h2>Memory</h2><div id="memBody"></div></div>
  <div class="panel"><h2>Committed, not live <i>and the waker's record</i></h2><div id="nlBody"></div></div>
- <div class="panel"><h2>Not connected <i>no source inside Sould yet</i></h2><ul id="ncBody"></ul></div>
+ <div class="panel wide"><h2>Readings <i>what local jobs reported, and how old each report is</i></h2><div id="rdBody"></div></div>
+ <div class="panel"><h2>Not connected <i>no reading arrives for these</i></h2><ul id="ncBody"></ul></div>
  <div class="panel wide"><h2>Controls <i>each one asks for your session</i></h2>
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
    <button class="btn stop" id="wakeStop" type="button" style="display:none">Emergency stop: unattended sessions</button>

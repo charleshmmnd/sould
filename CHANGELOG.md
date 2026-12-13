@@ -4,6 +4,18 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Added
+- **Readings: the Command Center's four "not connected" lines can now be connected.** Sould cannot know a stranger's server, GPU, deploys or backups, so it takes readings: any local job writes one small JSON file into `~/.sould/readings/`, and the Command Center shows what it says and how old it is. `scripts/sould-reading.mjs` writes one (checked, then renamed into place), lists them, and retires one. Kinds: `server`, `gpu`, `recording`, `deploy`, `backup`, `other`. The design was reviewed by the other model before it was built, and its counterexamples are fixtures in `test/readings.test.ts` (25 tests).
+  - **A reading that stops arriving is not left green.** Each reading says how long it may be trusted (`good_for_s`); past that it is stale, greyed, and under Needs you. An open page that cannot refresh ages its readings itself.
+  - **A source seen once stays expected.** Its id is its file name. If the file disappears the source is shown as missing, under Needs you, until it is retired on purpose. One site's good reading does not cover another, and a GPU reading does not stand in for recording jobs.
+  - **A file that cannot be used is named**, with the reason: not JSON, too large, a link, a time in the future, a shape it does not fit. More files than the page reads, and a list of expected sources that cannot be read, are said too.
+  - **Backups are aged against their own targets**, the last successful backup and the last verified restore separately, whatever the age of the report. No restore evidence, and a confirmed "never restored", are two different warnings. Neither is a pass.
+  - **Deploys are match, mismatch or unknown**: the revision meant to be live against the build id the target itself reports, with the reason when it is unknown. Reachability is its own fact. Nothing is inferred from commit times.
+  - **Recording jobs** are idle, running, stalled or failed, each told apart.
+  - **A failed latest attempt shows** even when an older success is still on the reading.
+  - Without the owner's session the page shows that a reading exists, its kind, age and state; its words need the session.
+- The gateway log says which subscription took each wake-up event. With two subscriptions on one key, "handed" alone did not say.
+
 ## [1.0.3] - 2026-12-13
 
 ### Fixed
