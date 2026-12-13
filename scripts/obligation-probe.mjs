@@ -173,11 +173,16 @@ try {
   await store.queryExec(`CREATE key_access CONTENT { key: 'astra-desk', agent: 'astra', tool: 'event', action: 'deliver', target: $t, outcome: 'allowed', at: time::now() }`, { t: quiet.id });
   const soon = await centerSnapshot(store, { detail: true, now: Date.now() + 9 * 60000 });
   const later = await centerSnapshot(store, { detail: true, now: Date.now() + 11 * 60000 });
-  check("a wake-up sent nine minutes ago is not yet a problem", !soon.needs.some((n) => /no desk activity from it has been seen since/.test(n.text)));
-  check("sent eleven minutes ago with no call since: under Needs you, by name, also without the owner's session", later.needs.some((n) => /astra was sent a wake-up/.test(n.text) && /told and silent|desk items/.test(n.text)) && (await centerSnapshot(store, { now: Date.now() + 11 * 60000 })).needs.some((n) => /astra was sent a wake-up 11 minutes ago: no desk activity seen since/.test(n.text)));
+  check("a wake-up sent nine minutes ago is not yet a problem", !soon.needs.some((n) => /was sent a wake-up/.test(n.text)));
+  check("sent eleven minutes ago with no call since: under Needs you, by name, also without the owner's session", later.needs.some((n) => /astra was sent a wake-up/.test(n.text) && /told and silent|desk items/.test(n.text)) && (await centerSnapshot(store, { now: Date.now() + 11 * 60000 })).needs.some((n) => /astra was sent a wake-up 11 minutes ago and has not answered: no desk activity seen since/.test(n.text)));
   await new Promise((r) => setTimeout(r, 1100));
   await store.queryExec(`CREATE key_access CONTENT { key: 'astra-desk', agent: 'astra', tool: 'desk', action: 'read', target: $t, outcome: 'allowed', at: time::now() }`, { t: quiet.id });
-  check("once the agent makes a call of its own, it is no longer shown", !(await centerSnapshot(store, { detail: true, now: Date.now() + 11 * 60000 })).needs.some((n) => /no desk activity from it has been seen since/.test(n.text)));
+  const readOnly = await centerSnapshot(store, { detail: true, now: Date.now() + 11 * 60000 });
+  check("a read is not an answer: after the agent only read, it is still shown, and says it looked and wrote nothing", readOnly.needs.some((n) => /astra was sent a wake-up/.test(n.text) && /it looked at the desk and wrote nothing/.test(n.text)));
+  await deskReply(store, ASTRA, { id: quiet.id, verdict: "info", body: "Here. Answering the wake-up check." });
+  const waitingCount = (snap) => { const n = snap.needs.find((x) => /astra was sent a wake-up/.test(x.text)); return !n ? 0 : Number((n.text.match(/for (\d+) desk items/) ?? [0, 1])[1]); };
+  const afterAnswer = await centerSnapshot(store, { detail: true, now: Date.now() + 11 * 60000 });
+  check("once the agent writes its answer, that item is no longer counted", waitingCount(afterAnswer) === waitingCount(readOnly) - 1 && !afterAnswer.needs.some((n) => /"told and silent"/.test(n.text)));
 
   const gdir = join(dir, "gw"); mkdirSync(gdir);
   const stops = [];

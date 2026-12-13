@@ -227,13 +227,16 @@ export async function centerSnapshot(store: CenterStore, opts: { detail?: boolea
       if (!a.lastTold) continue;
       const unread = deskItems.filter((i) => {
         const r = deskRow(i);
-        return r.turn === a.agent && i.status !== "agreed" && i.status !== "needs_charles" && i.status !== "closed" && r.updated && now - Date.parse(r.updated) >= SILENT_AFTER_MS && a.lastKeyCall < r.updated && a.lastTold >= r.updated.slice(0, 16);
+        return r.turn === a.agent && i.status !== "agreed" && i.status !== "needs_charles" && i.status !== "closed" && r.updated && now - Date.parse(r.updated) >= SILENT_AFTER_MS && a.lastTold >= r.updated.slice(0, 16);
       });
       if (!unread.length) continue;
       const oldest = unread.map((i) => deskRow(i).updated).sort()[0]!;
       const mins = Math.floor((now - Date.parse(oldest)) / 60_000);
-      if (detail) needs.push({ kind: "desk", id: unread[0]!.id, text: `${a.agent} was sent a wake-up for ${unread.length === 1 ? `"${cut(unread[0]!.title, 120)}"` : `${unread.length} desk items`} and no desk activity from it has been seen since (${mins} minutes). Its service took the wake-up; whether a run began there cannot be seen from here`, since: oldest, next: `Nudge ${a.agent} yourself, and look at its run history for queued or failed runs` });
-      else needs.push({ kind: "desk", text: `${a.agent} was sent a wake-up ${mins} minutes ago: no desk activity seen since`, next: "Nudge it, or unlock to read" });
+      // A read is not an answer. 2026-12-13: the agent woke, read the item, wrote nothing, and this said all was well.
+      const looked = a.lastKeyCall >= oldest;
+      const saw = looked ? "it looked at the desk and wrote nothing" : "no desk activity seen since";
+      if (detail) needs.push({ kind: "desk", id: unread[0]!.id, text: `${a.agent} was sent a wake-up for ${unread.length === 1 ? `"${cut(unread[0]!.title, 120)}"` : `${unread.length} desk items`} and has not answered in ${mins} minutes: ${saw}. ${looked ? "It woke, so the wake-up works; its instructions may not cover this item" : "Its service took the wake-up; whether a run began there cannot be seen from here"}`, since: oldest, next: `Nudge ${a.agent} yourself, and look at its run history for queued or failed runs` });
+      else needs.push({ kind: "desk", text: `${a.agent} was sent a wake-up ${mins} minutes ago and has not answered: ${saw}`, next: "Nudge it, or unlock to read" });
     }
   }
   if (machine.ok) for (const w of machine.reading.warnings) needs.push({ kind: "machine", text: w, next: "Free space or stop a job before the next large write" });
