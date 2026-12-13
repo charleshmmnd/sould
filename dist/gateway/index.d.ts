@@ -21,6 +21,7 @@
  */
 import { type KeyScope } from "../engine/access.js";
 import { GatewayAuth } from "./auth.js";
+import { EventHub, type WebhookPost } from "./events.js";
 /** The first daemon version that applies per-agent access rules. */
 export declare const MIN_DAEMON_VERSION: string;
 /** The installed package version, read from package.json so it never goes stale. */
@@ -49,5 +50,8 @@ export interface GatewayOpts {
     issuer: URL;
     port: number;
     allowedHosts?: string[];
+    events?: EventHub;
 }
+/** The hub the running gateway uses: its subscriptions live beside the keys, its feed and record come from the daemon. */
+export declare function makeEventHub(dir: string, auth: GatewayAuth, call: DaemonCall, post?: WebhookPost): EventHub;
 export declare function buildApp(opts: GatewayOpts): Express;

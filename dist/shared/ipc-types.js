@@ -80,6 +80,8 @@ export const IPC_METHODS = [
     "tool.ownerApproval",
     "owner.page",
     "key.refused",
+    "sealed.note",
+    "key.events",
     "tool.updateSkill",
     // ── Claude Code hook handlers (mirror src/hook-handlers/*.ts) ──
     "hook.sessionStart",

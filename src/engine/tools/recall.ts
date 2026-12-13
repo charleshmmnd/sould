@@ -105,7 +105,7 @@ export async function scopedRecall(
   if (!store.isAvailable()) return { content: [{ type: "text" as const, text: "Memory system unavailable." }], details: null };
   const found: Array<{ id: string; text: string; item?: string }> = [];
   for (const id of ids) {
-    if (!/^memory:[A-Za-z0-9_]+$/.test(id)) continue;
+    if (!/^(memory|sealed_note):[A-Za-z0-9_]+$/.test(id)) continue;
     const rows = await store.queryFirst<{ id: unknown; text?: string; active?: boolean }>(`SELECT id, text, active FROM ${id}`);
     const r = rows[0];
     if (r && r.active !== false && typeof r.text === "string") found.push({ id, text: stripStructuralTags(r.text) });

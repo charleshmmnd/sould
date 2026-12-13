@@ -31,6 +31,8 @@ export declare function keyAccessLine(e: KeyAccess): string;
  * written to the record all the same: what a key tried is part of what it did.
  */
 export declare function recordRefused(store: AccessLogStore, scope: KeyScope, agent: string, tool: string, args: Record<string, unknown>): Promise<void>;
+/** An event sent to a key's subscriber: it hands over an item's id and title, so it is on the record like any read. */
+export declare function recordDelivery(store: AccessLogStore, scope: KeyScope, agent: string, item: string): Promise<void>;
 /** What goes back in place of an answer whose record could not be written. */
 export declare const UNRECORDED = "This access key's call could not be recorded, so nothing was returned. Try again shortly.";
 /**

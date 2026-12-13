@@ -232,6 +232,11 @@ DEFINE TABLE IF NOT EXISTS key_access SCHEMALESS;
 DEFINE FIELD IF NOT EXISTS at ON key_access TYPE datetime DEFAULT time::now();
 DEFINE INDEX IF NOT EXISTS key_access_key ON key_access FIELDS key;
 
+-- 1.0: sealed notes (src/engine/sealed.ts). Deliberately not in `memory`: no embedding, no index,
+-- and nothing that searches or briefs reads this table.
+DEFINE TABLE IF NOT EXISTS sealed_note SCHEMALESS;
+DEFINE FIELD IF NOT EXISTS created_at ON sealed_note TYPE datetime DEFAULT time::now();
+
 -- Long-term memory (episodic → consolidated)
 DEFINE TABLE IF NOT EXISTS memory SCHEMALESS;
 DEFINE FIELD IF NOT EXISTS text ON memory TYPE string;

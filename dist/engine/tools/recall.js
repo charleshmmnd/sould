@@ -91,7 +91,7 @@ export async function scopedRecall(store, ids, standingFor) {
         return { content: [{ type: "text", text: "Memory system unavailable." }], details: null };
     const found = [];
     for (const id of ids) {
-        if (!/^memory:[A-Za-z0-9_]+$/.test(id))
+        if (!/^(memory|sealed_note):[A-Za-z0-9_]+$/.test(id))
             continue;
         const rows = await store.queryFirst(`SELECT id, text, active FROM ${id}`);
         const r = rows[0];

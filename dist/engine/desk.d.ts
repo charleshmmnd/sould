@@ -74,6 +74,20 @@ export declare class DeskError extends Error {
 }
 /** Attach memories to an item, or take them back. Only the item's author can. */
 export declare function deskAttach(store: DeskStore, actor: DeskActor, args: Record<string, unknown>, withdraw?: boolean): Promise<DeskItem>;
+export interface DeskFeedItem {
+    id: string;
+    kind: string;
+    title: string;
+    author: string;
+    status: string;
+    replies: number;
+    lastReplyAuthor: string;
+}
+/**
+ * What the gateway needs to tell an agent that work is waiting: the open items addressed to
+ * it, with who wrote them and who replied last. No bodies, no replies' text, no attachments.
+ */
+export declare function deskFeed(store: DeskStore, agent: string): Promise<DeskFeedItem[]>;
 export interface SharedMemory {
     id: string;
     text: string;

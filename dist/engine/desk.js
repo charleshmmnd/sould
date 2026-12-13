@@ -31,7 +31,7 @@ const BODY_MAX = 6000;
 const EVIDENCE_MAX = 2000;
 const LIST_MAX = 30;
 const ID_RE = /^desk_item:[a-zA-Z0-9_]+$/;
-const MEMORY_RE = /^memory:[a-zA-Z0-9_]+$/;
+const MEMORY_RE = /^(memory|sealed_note):[a-zA-Z0-9_]+$/;
 /** Memories one desk item may carry. */
 export const ATTACH_MAX = 10;
 /** Memories a standing key is handed in one recall. */
@@ -127,6 +127,19 @@ export async function deskAttach(store, actor, args, withdraw = false) {
     if (!rows[0])
         throw new DeskError("the desk item was not updated");
     return normalize(rows[0]);
+}
+/**
+ * What the gateway needs to tell an agent that work is waiting: the open items addressed to
+ * it, with who wrote them and who replied last. No bodies, no replies' text, no attachments.
+ */
+export async function deskFeed(store, agent) {
+    if (!agent || agent === "unknown")
+        return [];
+    const rows = await store.queryFirst(`SELECT * FROM desk_item WHERE to = $agent AND status != 'closed' ORDER BY updated_at DESC LIMIT ${LIST_MAX}`, { agent });
+    return rows.map(normalize).filter((i) => i.to === agent && i.status !== "closed").map((i) => ({
+        id: i.id, kind: i.kind, title: i.title, author: i.author, status: i.status,
+        replies: i.replies.length, lastReplyAuthor: i.replies.length ? String(i.replies[i.replies.length - 1].author ?? "") : "",
+    }));
 }
 /**
  * What a standing key may read for its agent right now: memories attached to items addressed

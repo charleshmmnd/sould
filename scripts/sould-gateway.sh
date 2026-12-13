@@ -14,6 +14,7 @@
 #   sh scripts/sould-gateway.sh --revoke-key N  stop the access key named N, at once
 #   sh scripts/sould-gateway.sh --list-keys     show the access keys that exist
 #   sh scripts/sould-gateway.sh --key-log N     show the recorded calls made on the access key N
+#   sh scripts/sould-gateway.sh --list-events   show who is subscribed to desk events (no secrets)
 set -eu
 CACHE="${SOULD_PLUGIN_CACHE:-$HOME/.claude/plugins/cache/sould-marketplace/sould}"
 VER="$(ls "$CACHE" 2>/dev/null | sort -V | tail -1)"

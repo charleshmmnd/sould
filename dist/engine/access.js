@@ -70,7 +70,8 @@ export function mayRead(access, privacy) {
     return access.classes.has(p);
 }
 export const KEY_SCOPE_MAX = 20;
-const MEMORY_ID = /^memory:[A-Za-z0-9_]+$/;
+// A sealed note (src/engine/sealed.ts) is named on a key and attached to a desk item the same way a memory is.
+const MEMORY_ID = /^(memory|sealed_note):[A-Za-z0-9_]+$/;
 const DESK_ID = /^desk_item:[A-Za-z0-9_]+$/;
 function idList(raw, re) {
     const out = (Array.isArray(raw) ? raw : []).map((v) => (typeof v === "string" ? v.trim() : "")).filter((v) => re.test(v));

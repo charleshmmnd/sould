@@ -44,7 +44,7 @@ const BODY_MAX = 6000;
 const EVIDENCE_MAX = 2000;
 const LIST_MAX = 30;
 const ID_RE = /^desk_item:[a-zA-Z0-9_]+$/;
-const MEMORY_RE = /^memory:[a-zA-Z0-9_]+$/;
+const MEMORY_RE = /^(memory|sealed_note):[a-zA-Z0-9_]+$/;
 /** Memories one desk item may carry. */
 export const ATTACH_MAX = 10;
 /** Memories a standing key is handed in one recall. */
@@ -169,6 +169,22 @@ export async function deskAttach(store: DeskStore, actor: DeskActor, args: Recor
     `UPDATE ${item.id} SET attached = $next, updated_at = time::now() RETURN AFTER`, { next });
   if (!rows[0]) throw new DeskError("the desk item was not updated");
   return normalize(rows[0]);
+}
+
+export interface DeskFeedItem { id: string; kind: string; title: string; author: string; status: string; replies: number; lastReplyAuthor: string }
+
+/**
+ * What the gateway needs to tell an agent that work is waiting: the open items addressed to
+ * it, with who wrote them and who replied last. No bodies, no replies' text, no attachments.
+ */
+export async function deskFeed(store: DeskStore, agent: string): Promise<DeskFeedItem[]> {
+  if (!agent || agent === "unknown") return [];
+  const rows = await store.queryFirst<Record<string, unknown>>(
+    `SELECT * FROM desk_item WHERE to = $agent AND status != 'closed' ORDER BY updated_at DESC LIMIT ${LIST_MAX}`, { agent });
+  return rows.map(normalize).filter((i) => i.to === agent && i.status !== "closed").map((i) => ({
+    id: i.id, kind: i.kind, title: i.title, author: i.author, status: i.status,
+    replies: i.replies.length, lastReplyAuthor: i.replies.length ? String(i.replies[i.replies.length - 1]!.author ?? "") : "",
+  }));
 }
 
 export interface SharedMemory { id: string; text: string; item: string }

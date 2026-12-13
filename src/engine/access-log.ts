@@ -69,6 +69,11 @@ export async function recordRefused(store: AccessLogStore, scope: KeyScope, agen
   await writeKeyAccess(store, keyAccessEntry(scope, agent, short(tool, 40) || "unknown", args, null, true));
 }
 
+/** An event sent to a key's subscriber: it hands over an item's id and title, so it is on the record like any read. */
+export async function recordDelivery(store: AccessLogStore, scope: KeyScope, agent: string, item: string): Promise<void> {
+  await writeKeyAccess(store, { key: scope.key ?? "unnamed", agent: agent || "unknown", tool: "event", action: "deliver", target: short(item, 80), outcome: "allowed", returned: [short(item, 80)] });
+}
+
 /** What goes back in place of an answer whose record could not be written. */
 export const UNRECORDED = "This access key's call could not be recorded, so nothing was returned. Try again shortly.";
 

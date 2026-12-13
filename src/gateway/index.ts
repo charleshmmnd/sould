@@ -40,6 +40,9 @@ import { RESTRICTED_AGENT_TOOLS, SCOPED_KEY_TOOLS, type KeyScope } from "../engi
 import { log } from "../engine/log.js";
 import { GatewayAuth, remoteAgentName, type AuthParams, type ClientInfo } from "./auth.js";
 import { OwnerSessions, deskPage, lockPage, setupPage, type OwnerCall } from "./owner-page.js";
+import { z } from "zod";
+import { McpError } from "@modelcontextprotocol/sdk/types.js";
+import { EventHub, EventError, eventCatalog, safePost, E_FORBIDDEN, type FeedItem, type WebhookPost } from "./events.js";
 
 /** The first daemon version that applies per-agent access rules. */
 // Written in parts so the release script's stale-version sweep does not read this floor as a missed bump.
@@ -105,7 +108,31 @@ export async function forwardToolCall(call: DaemonCall, agentRaw: unknown, sessi
   return call(method, { sessionId, agent, model: "", args });
 }
 
-export interface GatewayOpts { auth: GatewayAuth; call: DaemonCall; issuer: URL; port: number; allowedHosts?: string[] }
+export interface GatewayOpts { auth: GatewayAuth; call: DaemonCall; issuer: URL; port: number; allowedHosts?: string[]; events?: EventHub }
+
+const anyParams = z.record(z.string(), z.unknown()).optional();
+const EventsListSchema = z.object({ method: z.literal("events/list"), params: anyParams });
+const EventsSubscribeSchema = z.object({ method: z.literal("events/subscribe"), params: anyParams });
+const EventsUnsubscribeSchema = z.object({ method: z.literal("events/unsubscribe"), params: anyParams });
+
+/** The hub the running gateway uses: its subscriptions live beside the keys, its feed and record come from the daemon. */
+export function makeEventHub(dir: string, auth: GatewayAuth, call: DaemonCall, post: WebhookPost = safePost): EventHub {
+  const daemon = call as unknown as (m: string, p: Record<string, unknown>) => Promise<{ ok?: boolean; items?: FeedItem[]; error?: string }>;
+  const keyScope = (name: string) => { const k = auth.listKeys().find((r) => r.name === name); return k ? { agent: k.agent, scope: { ...k.scope, key: k.name } } : undefined; };
+  return new EventHub(dir, {
+    post, keyScope,
+    feed: async (agent, scope) => {
+      const out = await daemon("key.events", { op: "feed", agent, scope });
+      if (!out?.ok) throw new Error(out?.error ?? "no answer");
+      return out.items ?? [];
+    },
+    record: async (scope, agent, item) => {
+      const out = await daemon("key.events", { op: "record", agent, scope, item });
+      if (!out?.ok) throw new Error(out?.error ?? "no answer");
+    },
+    log: (m) => log.warn(`[gateway] ${m}`),
+  });
+}
 
 export function buildApp(opts: GatewayOpts) {
   const { auth, call, issuer } = opts;
@@ -226,7 +253,17 @@ export function buildApp(opts: GatewayOpts) {
   app.post("/mcp", bearer, async (req: { body: unknown; auth?: { extra?: { agent?: string; scope?: KeyScope; key?: string } } }, res: { on(ev: string, fn: () => void): void; headersSent: boolean; status(n: number): { json(b: unknown): void } }) => {
     const agent = remoteAgentName(req.auth?.extra?.agent);
     try {
-      const server = new Server({ name: "sould", version: GATEWAY_VERSION }, { capabilities: { tools: {} } });
+      // Events are advertised only where they can be used: a standing key, on a gateway that has a hub.
+      const hub = opts.events;
+      const offersEvents = Boolean(hub && req.auth?.extra?.key && req.auth.extra.scope?.standing === true);
+      const server = new Server({ name: "sould", version: GATEWAY_VERSION }, { capabilities: (offersEvents ? { tools: {}, events: {} } : { tools: {} }) as never });
+      const eventCall = async <T>(run: () => Promise<T> | T): Promise<T> => {
+        try { if (!hub) throw new EventError(E_FORBIDDEN, "Events are not offered here."); return await run(); }
+        catch (e) { if (e instanceof EventError) throw new McpError(e.code, e.message, e.data); throw e; }
+      };
+      server.setRequestHandler(EventsListSchema, async () => eventCall(() => ({ events: offersEvents ? eventCatalog() : [] })) as never);
+      server.setRequestHandler(EventsSubscribeSchema, async (r) => eventCall(() => hub!.subscribe(req.auth?.extra?.key, (r.params ?? {}) as Record<string, unknown>)) as never);
+      server.setRequestHandler(EventsUnsubscribeSchema, async (r) => eventCall(() => hub!.unsubscribe(req.auth?.extra?.key, (r.params ?? {}) as Record<string, unknown>)) as never);
       // A key's presence decides the scope: a key with a damaged scope still counts as scoped.
       const keyName = req.auth?.extra?.key;
       const scope = keyName ? { ...(req.auth?.extra?.scope ?? { memories: [], desk: [] }), key: keyName } : undefined;
@@ -277,6 +314,12 @@ async function main(): Promise<void> {
     console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}${k.scope?.standing === true ? `, standing (desk items addressed to ${k.agent} and what is attached to them)` : ""}, approved as ${k.approval}`).join("\n") : "No access keys.");
     return;
   }
+  if (process.argv.includes("--list-events")) {
+    // Read straight from the file: no daemon, no secrets shown.
+    const subs = new EventHub(dir, { post: safePost, feed: async () => [], record: async () => {}, keyScope: () => undefined }).list();
+    console.error(subs.length ? subs.map((s) => `${s.id}: key ${s.key}, agent ${s.agent}, to ${new URL(s.url).host}, until ${new Date(s.expiresAt).toISOString().slice(0, 16).replace("T", " ")} UTC`).join("\n") : "No event subscriptions.");
+    return;
+  }
   const revokeName = flag("--revoke-key");
   if (revokeName !== null) {
     console.error(auth.revokeKey(revokeName) ? `[gateway] the access key ${revokeName} is revoked. It stops working now.` : `[gateway] there is no access key named ${revokeName}.`);
@@ -312,7 +355,10 @@ async function main(): Promise<void> {
   }
   const call: DaemonCall = (method, params) => ipc.call(method, params, 120_000);
 
-  const app = buildApp({ auth, call, issuer, port, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
+  const events = makeEventHub(dir, auth, call);
+  const app = buildApp({ auth, call, issuer, port, events, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
+  // Every 15 seconds: send what is owed to subscribers, drop what must be dropped.
+  setInterval(() => { void events.tick().catch((e) => log.error(`[gateway] events pass failed: ${(e as Error).message}`)); }, 15_000).unref?.();
   app.listen(port, "127.0.0.1", () => {
     console.error(`[gateway] listening on http://127.0.0.1:${port} (daemon ${hs.daemonVersion}); public address: ${publicUrl || "none, this machine only"}`);
     console.error(`[gateway] owner page: http://127.0.0.1:${port}/owner (set-up code file: ${auth.ownerCodeFile})`);

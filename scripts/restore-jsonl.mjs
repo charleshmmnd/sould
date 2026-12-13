@@ -59,6 +59,7 @@ const NODE_TABLES = [
   "owner_approval",
   "owner_use",
   "key_access",
+  "sealed_note",
 ];
 
 /** Edge (RELATION) tables — MUST match scripts/backup-jsonl.mjs EDGE_TABLES.

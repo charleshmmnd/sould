@@ -64,6 +64,9 @@ import { handleDesk } from "../tools/desk.js";
 import { handleImportMemories } from "../tools/import-memories.js";
 import { accessFor, RESTRICTED_AGENT_TOOLS, cleanScope, SCOPED_KEY_TOOLS } from "../engine/access.js";
 import { scopedCall, recordRefused, type AccessLogStore } from "../engine/access-log.js";
+import { keyEvents } from "../engine/key-events.js";
+import type { DeskStore } from "../engine/desk.js";
+import { sealWrite, sealRetire, sealList, SealedError, type SealedStore } from "../engine/sealed.js";
 import { handleResources } from "../tools/resources.js";
 import { handlePrivacy } from "../tools/privacy.js";
 import { handleOwnerApproval, handleOwnerPage } from "../tools/owner.js";
@@ -1129,6 +1132,32 @@ async function main(): Promise<void> {
     } catch (err) {
       log.error("refused key call not recorded", { err });
       return { ok: false };
+    }
+  });
+  // Events for a standing key (from the gateway): the agent's desk feed, and the record of a delivery.
+  server.register("key.events", async (params: unknown) => {
+    try {
+      if (!globalState) throw new Error("the daemon is still starting");
+      return await keyEvents(globalState.store as unknown as AccessLogStore & DeskStore, (params ?? {}) as Record<string, unknown>);
+    } catch (err) {
+      log.error("key events call failed", { err });
+      return { ok: false, error: "failed" };
+    }
+  });
+  // Sealed notes: written, listed (labels only) and retired from the command line on this
+  // computer (scripts/seal-note.mjs). The gateway forwards tool calls only, so no outside agent reaches this.
+  server.register("sealed.note", async (params: unknown) => {
+    const a = ((params as { args?: Record<string, unknown> } | undefined)?.args ?? {}) as Record<string, unknown>;
+    try {
+      if (!globalState) throw new SealedError("Sould is still starting");
+      const store = globalState.store as unknown as SealedStore;
+      if (a.op === "write") return { ok: true, ...(await sealWrite(store, a)) };
+      if (a.op === "retire") return { ok: await sealRetire(store, a.id) };
+      if (a.op === "list") return { ok: true, notes: await sealList(store) };
+      return { ok: false, error: "Use op write, retire or list." };
+    } catch (err) {
+      if (!(err instanceof SealedError)) log.error("sealed note call failed", { err });
+      return { ok: false, error: err instanceof SealedError ? err.message : "Something went wrong. Nothing was saved." };
     }
   });
   // The owner page's calls (from the gateway). Each one that reads or changes anything carries
