@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.15.3] - 2026-12-12
+
 - Fixed: the desk cut a long title, body, evidence or resolution at its limit and reported it as posted. A 12,051 character manuscript reached its reviewer as 6,000 characters ending mid word. Text over the limit is now refused with both numbers and nothing is saved, so the writer sends it in parts.
 
 ## [0.15.2] - 2026-12-12

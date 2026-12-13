@@ -38,7 +38,7 @@ import { IpcErrorCode } from "../shared/ipc-types.js";
 import { log } from "../engine/log.js";
 import { resolveAgentIdentity } from "../shared/agent-identity.js";
 
-const CLIENT_VERSION = "0.15.2";
+const CLIENT_VERSION = "0.15.3";
 
 let ipc: IpcClient | null = null;
 /** In-flight connect promise — concurrent callers share it so we never
