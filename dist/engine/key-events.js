@@ -5,7 +5,7 @@
  * standing and carries its agent. A plain, damaged or missing scope gets nothing.
  */
 import { cleanScope } from "./access.js";
-import { recordDelivery } from "./access-log.js";
+import { recordDelivery, recordFile } from "./access-log.js";
 import { deskFeed } from "./desk.js";
 import { cleanIdentityToken } from "../shared/agent-identity.js";
 export async function keyEvents(store, env) {
@@ -22,5 +22,12 @@ export async function keyEvents(store, env) {
         await recordDelivery(store, scope, agent, item);
         return { ok: true };
     }
-    return { ok: false, error: "Use op feed or record." };
+    if (env.op === "file") {
+        // A file hand-over on this key (see gateway/files.ts): written before anything is fetched.
+        const item = typeof env.item === "string" && /^desk_item:[A-Za-z0-9_]+$/.test(env.item) ? env.item : "";
+        const slot = typeof env.slot === "string" && /^[a-z0-9][a-z0-9-]{0,59}$/.test(env.slot) ? env.slot : "";
+        await recordFile(store, scope, agent, item, slot, env.outcome !== "allowed");
+        return { ok: true };
+    }
+    return { ok: false, error: "Use op feed, record or file." };
 }

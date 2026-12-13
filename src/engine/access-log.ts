@@ -74,6 +74,11 @@ export async function recordDelivery(store: AccessLogStore, scope: KeyScope, age
   await writeKeyAccess(store, { key: scope.key ?? "unnamed", agent: agent || "unknown", tool: "event", action: "deliver", target: short(item, 80), outcome: "allowed", returned: [short(item, 80)] });
 }
 
+/** A file handed over on a key (or a refused attempt): on the record like any other call. No address, no bytes. */
+export async function recordFile(store: AccessLogStore, scope: KeyScope, agent: string, item: string, slot: string, refused: boolean): Promise<void> {
+  await writeKeyAccess(store, { key: scope.key ?? "unnamed", agent: agent || "unknown", tool: "file", action: "receive", target: short(`${item} ${slot}`.trim(), 140), outcome: refused ? "refused" : "allowed", returned: [] });
+}
+
 /** What goes back in place of an answer whose record could not be written. */
 export const UNRECORDED = "This access key's call could not be recorded, so nothing was returned. Try again shortly.";
 

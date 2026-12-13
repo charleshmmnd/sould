@@ -44,6 +44,7 @@ import { z } from "zod";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { isModern, modernAnswer } from "./modern.js";
 import { EventHub, EventError, eventCatalog, safePost, E_FORBIDDEN, type FeedItem, type WebhookPost } from "./events.js";
+import { FILE_TOOL_NAME, FileGrants, fileTool, receiveFile, safeGet, type FileDeps } from "./files.js";
 
 /** The first daemon version that applies per-agent access rules. */
 // Written in parts so the release script's stale-version sweep does not read this floor as a missed bump.
@@ -109,12 +110,29 @@ export async function forwardToolCall(call: DaemonCall, agentRaw: unknown, sessi
   return call(method, { sessionId, agent, model: "", args });
 }
 
-export interface GatewayOpts { auth: GatewayAuth; call: DaemonCall; issuer: URL; port: number; allowedHosts?: string[]; events?: EventHub; modern?: boolean }
+export interface GatewayOpts { auth: GatewayAuth; call: DaemonCall; issuer: URL; port: number; allowedHosts?: string[]; events?: EventHub; modern?: boolean; files?: FileDeps }
 
 const anyParams = z.record(z.string(), z.unknown()).optional();
 const EventsListSchema = z.object({ method: z.literal("events/list"), params: anyParams });
 const EventsSubscribeSchema = z.object({ method: z.literal("events/subscribe"), params: anyParams });
 const EventsUnsubscribeSchema = z.object({ method: z.literal("events/unsubscribe"), params: anyParams });
+
+/** What the file hand-over needs from the running gateway: its grants, the real download, and the daemon for the item check and the record. */
+export function makeFileDeps(dir: string, call: DaemonCall, get = safeGet): FileDeps {
+  const daemon = call as unknown as (m: string, p: Record<string, unknown>) => Promise<{ ok?: boolean; items?: FeedItem[]; error?: string }>;
+  return {
+    dir, grants: new FileGrants(dir), get,
+    itemOpenFor: async (agent, scope, item) => {
+      const out = await daemon("key.events", { op: "feed", agent, scope });
+      return Boolean(out?.ok && (out.items ?? []).some((i) => i.id === item));
+    },
+    record: async (agent, scope, item, slot, outcome) => {
+      const out = await daemon("key.events", { op: "file", agent, scope, item, slot, outcome });
+      if (!out?.ok) throw new Error(out?.error ?? "no answer");
+    },
+    log: (m) => console.error(`[gateway] ${m}`),
+  };
+}
 
 /** The hub the running gateway uses: its subscriptions live beside the keys, its feed and record come from the daemon. */
 export function makeEventHub(dir: string, auth: GatewayAuth, call: DaemonCall, post: WebhookPost = safePost): EventHub {
@@ -277,7 +295,11 @@ export function buildApp(opts: GatewayOpts) {
       const keyName = req.auth?.extra?.key;
       const scope = keyName ? { ...(req.auth?.extra?.scope ?? { memories: [], desk: [] }), key: keyName } : undefined;
       const who = keyName ? `${agent}#key-${keyName}` : agent;
+      // The file hand-over tool: only when switched on, and only for a key that holds a grant.
+      const offersFiles = Boolean(opts.files && keyName && opts.files.grants.forKey(keyName).length > 0);
+      const toolList = () => [...gatewayTools(Boolean(scope)), ...(offersFiles ? [fileTool()] : [])];
       const toolCall = (name: string, args: Record<string, unknown>) => {
+        if (name === FILE_TOOL_NAME && offersFiles) return receiveFile(opts.files!, keyName, agent, scope, args);
         if (!sessions.has(who)) sessions.set(who, `gateway-${who.replace("#", "-")}-${randomUUID()}`);
         return forwardToolCall(call, agent, sessions.get(who)!, name, args, scope);
       };
@@ -286,7 +308,7 @@ export function buildApp(opts: GatewayOpts) {
         const guard = async <T>(run: () => Promise<T> | T): Promise<T> => { if (!hub) throw new EventError(E_FORBIDDEN, "Events are not offered here."); return run(); };
         const out = await modernAnswer(req.body, {
           version: GATEWAY_VERSION, offersEvents,
-          tools: () => gatewayTools(Boolean(scope)),
+          tools: toolList,
           callTool: toolCall as never,
           events: {
             "events/list": () => guard(() => ({ events: offersEvents ? eventCatalog() : [] })),
@@ -297,7 +319,7 @@ export function buildApp(opts: GatewayOpts) {
         if (out.body === undefined) res.status(out.status).end(); else res.status(out.status).json(out.body);
         return;
       }
-      server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gatewayTools(Boolean(scope)) as never }));
+      server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolList() as never }));
       server.setRequestHandler(CallToolRequestSchema, async (r) => toolCall(r.params.name, (r.params.arguments ?? {}) as Record<string, unknown>));
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on("close", () => { void transport.close(); void server.close(); });
@@ -346,6 +368,22 @@ async function main(): Promise<void> {
     console.error(subs.length ? subs.map((s) => `${s.id}: key ${s.key}, agent ${s.agent}, to ${new URL(s.url).host}, until ${new Date(s.expiresAt).toISOString().slice(0, 16).replace("T", " ")} UTC`).join("\n") : "No event subscriptions.");
     return;
   }
+  // File grants: made, listed and withdrawn only from this computer's command line. They change no key's scope.
+  if (process.argv.includes("--list-file-grants")) {
+    const g = new FileGrants(dir).list();
+    console.error(g.length ? g.map((x) => `key ${x.key}, ${x.item}: ${x.slots.length} slots (${x.slots.slice(0, 4).join(", ")}${x.slots.length > 4 ? ", ..." : ""})`).join("\n") : "No file grants.");
+    return;
+  }
+  const grantArg = flag("--grant-files");
+  if (grantArg !== null) {
+    const [k, it, sl] = grantArg.split("|");
+    if (!auth.listKeys().some((r) => r.name === k)) { console.error(`[gateway] there is no access key named ${k}.`); process.exitCode = 1; return; }
+    try { const g = new FileGrants(dir).grant(k ?? "", it ?? "", (sl ?? "").split(",").filter(Boolean)); console.error(`[gateway] key ${g.key} may hand over ${g.slots.length} files for ${g.item}. It takes effect only while the gateway runs with SOULD_GATEWAY_FILES=1.`); }
+    catch (e) { console.error(`[gateway] no grant made: ${(e as Error).message}`); process.exitCode = 1; }
+    return;
+  }
+  const ungrant = flag("--revoke-files");
+  if (ungrant !== null) { const [k, it] = ungrant.split("|"); console.error(`[gateway] ${new FileGrants(dir).revoke(k ?? "", it || undefined)} file grants withdrawn.`); return; }
   const revokeName = flag("--revoke-key");
   if (revokeName !== null) {
     console.error(auth.revokeKey(revokeName) ? `[gateway] the access key ${revokeName} is revoked. It stops working now.` : `[gateway] there is no access key named ${revokeName}.`);
@@ -384,7 +422,9 @@ async function main(): Promise<void> {
   const events = makeEventHub(dir, auth, call);
   const modern = process.env.SOULD_GATEWAY_MODERN === "1";
   if (modern) console.error("[gateway] the 2026-07-28 revision (server/discover) is switched on");
-  const app = buildApp({ auth, call, issuer, port, events, modern, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
+  const files = process.env.SOULD_GATEWAY_FILES === "1" ? makeFileDeps(dir, call) : undefined;
+  if (files) console.error("[gateway] file hand-over (desk_file) is switched on for keys that hold a grant");
+  const app = buildApp({ auth, call, issuer, port, events, modern, files, allowedHosts: publicUrl ? [issuer.hostname, "127.0.0.1", "localhost"] : undefined });
   // Every 15 seconds: send what is owed to subscribers, drop what must be dropped.
   setInterval(() => { void events.tick().catch((e) => log.error(`[gateway] events pass failed: ${(e as Error).message}`)); }, 15_000).unref?.();
   app.listen(port, "127.0.0.1", () => {

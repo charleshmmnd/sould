@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+- New, switched off by default: an agent on an access key can hand over one PNG picture for a named place on a desk item (the `desk_file` tool, using ChatGPT's file inputs). It is offered only when the gateway is started with `SOULD_GATEWAY_FILES=1` and the key holds a separate grant made on this computer (`--grant-files 'key|desk_item:id|slot,slot'`, `--list-file-grants`, `--revoke-files`). The grant names the item and the slots and does not change the key's scope. The item must be open and addressed to the key's agent, the call is recorded before anything is fetched, the address must be HTTPS on a trusted host with no redirect, the file must be a PNG within 12 MB and match its SHA-256 if one is given, a filled slot is never replaced, and the address is never logged. Files are kept in a staging folder under the gateway's folder. Off, the gateway behaves exactly as before.
+
 ## [0.15.3] - 2026-12-12
 
 - Fixed: the desk cut a long title, body, evidence or resolution at its limit and reported it as posted. A 12,051 character manuscript reached its reviewer as 6,000 characters ending mid word. Text over the limit is now refused with both numbers and nothing is saved, so the writer sends it in parts.

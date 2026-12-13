@@ -22,6 +22,7 @@
 import { type KeyScope } from "../engine/access.js";
 import { GatewayAuth } from "./auth.js";
 import { EventHub, type WebhookPost } from "./events.js";
+import { type FileDeps } from "./files.js";
 /** The first daemon version that applies per-agent access rules. */
 export declare const MIN_DAEMON_VERSION: string;
 /** The installed package version, read from package.json so it never goes stale. */
@@ -52,7 +53,10 @@ export interface GatewayOpts {
     allowedHosts?: string[];
     events?: EventHub;
     modern?: boolean;
+    files?: FileDeps;
 }
+/** What the file hand-over needs from the running gateway: its grants, the real download, and the daemon for the item check and the record. */
+export declare function makeFileDeps(dir: string, call: DaemonCall, get?: import("./files.js").FileGet): FileDeps;
 /** The hub the running gateway uses: its subscriptions live beside the keys, its feed and record come from the daemon. */
 export declare function makeEventHub(dir: string, auth: GatewayAuth, call: DaemonCall, post?: WebhookPost): EventHub;
 /** The method names in a request body, for the log. Anything that is not a plain method name is shown as "?". */
