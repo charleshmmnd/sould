@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.15.5] - 2026-12-12
+
 - The file hand-over tool now tells a caller what happened without the caller reading the sentence: every answer carries a result word (`kept`, `duplicate` or `refused`), and every refusal is marked as an error. Found in the first live test, where refusals came back looking like successes to a caller that checked only the error flag. The refusal a key gets for any tool outside its scope is marked as an error too.
 - The access record now says how each hand-over ended (`attempt` before the fetch, then `kept`, `duplicate` or `not kept`), and a file is kept only after its `kept` line is written. Before, a refused duplicate and a kept file both read as allowed.
 - Every file grant and withdrawal leaves a timed line (`--file-grant-history`), so the moment access was withdrawn has an exact answer.
