@@ -223,7 +223,7 @@ export async function centerSnapshot(store, opts = {}) {
                 continue;
             const unread = deskItems.filter((i) => {
                 const r = deskRow(i);
-                return r.turn === a.agent && i.status !== "agreed" && i.status !== "needs_charles" && i.status !== "closed" && r.updated && now - Date.parse(r.updated) >= SILENT_AFTER_MS && a.lastTold >= r.updated.slice(0, 16);
+                return r.turn === a.agent && i.kind !== "note" && i.status !== "agreed" && i.status !== "needs_charles" && i.status !== "closed" && r.updated && now - Date.parse(r.updated) >= SILENT_AFTER_MS && a.lastTold >= r.updated.slice(0, 16);
             });
             if (!unread.length)
                 continue;

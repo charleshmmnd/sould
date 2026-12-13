@@ -175,6 +175,12 @@ try {
   const later = await centerSnapshot(store, { detail: true, now: Date.now() + 11 * 60000 });
   check("a wake-up sent nine minutes ago is not yet a problem", !soon.needs.some((n) => /was sent a wake-up/.test(n.text)));
   check("sent eleven minutes ago with no call since: under Needs you, by name, also without the owner's session", later.needs.some((n) => /astra was sent a wake-up/.test(n.text) && /told and silent|desk items/.test(n.text)) && (await centerSnapshot(store, { now: Date.now() + 11 * 60000 })).needs.some((n) => /astra was sent a wake-up 11 minutes ago and has not answered: no desk activity seen since/.test(n.text)));
+  // 9b. A note asks for no answer, so silence after it is not a problem.
+  const wake = (snap) => JSON.stringify(snap.needs.filter((n) => /was sent a wake-up/.test(n.text)).map((n) => n.text.replace(/\d+ minutes/g, "N minutes")));
+  const fyi = await deskPost(store, ME, { kind: "note", to: "astra", title: "for your information only", body: "A correction. No answer is needed for this one." });
+  await store.queryExec(`CREATE key_access CONTENT { key: 'astra-desk', agent: 'astra', tool: 'event', action: 'deliver', target: $t, outcome: 'allowed', at: time::now() }`, { t: fyi.id });
+  const afterNote = await centerSnapshot(store, { detail: true, now: Date.now() + 11 * 60000 });
+  check("a note that was delivered and not answered adds nothing under Needs you", wake(afterNote) === wake(later) && !afterNote.needs.some((n) => n.id === fyi.id));
   await new Promise((r) => setTimeout(r, 1100));
   await store.queryExec(`CREATE key_access CONTENT { key: 'astra-desk', agent: 'astra', tool: 'desk', action: 'read', target: $t, outcome: 'allowed', at: time::now() }`, { t: quiet.id });
   const readOnly = await centerSnapshot(store, { detail: true, now: Date.now() + 11 * 60000 });
