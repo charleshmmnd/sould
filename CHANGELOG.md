@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-12
+
 - The gateway writes one line per request to its log: the access key (or agent) and the method name. Nothing from the request body is written, and a method that is not a plain name is shown as "?". This is how to see whether another app asked for the event list or tried to subscribe.
 
 ## [0.15.0] - 2026-12-12
