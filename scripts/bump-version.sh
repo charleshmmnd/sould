@@ -5,7 +5,7 @@
 #
 #   --commit      also `git add` the version surfaces and commit them
 #   --tag         also create the vX.Y.Z tag (implies --commit)
-#   --skip-tests  don't run the suite for the README "tests passing" badge
+#   --skip-tests  don't run the suite (it is otherwise a gate: a failing test stops the release)
 #
 # By DEFAULT this script only edits files. It does not touch git.
 #
@@ -155,7 +155,16 @@ sed -i -E "s/(name: \"sould\", version: \")[^\"]*(\")/\1${VERSION}\2/" "$ROOT/sr
 
 # --- README tests badge (optional; slow) ---------------------------------
 if [ "$SKIP_TESTS" = "0" ]; then
-  TEST_COUNT=$(cd "$ROOT" && npm test 2>&1 | grep -oP '\d+ passed' | tail -1 | grep -oP '\d+' || echo "")
+  # The suite is a gate, not only a badge: a release stops here when a test fails.
+  # (2026-12-13: 0.17.2 was tagged by a command that read the count and went on past one failure.)
+  TEST_OUT=$(cd "$ROOT" && npm test 2>&1) && TEST_RC=0 || TEST_RC=$?
+  if [ "$TEST_RC" != "0" ] || printf '%s\n' "$TEST_OUT" | grep -qE '^ *Tests .*[0-9]+ failed'; then
+    printf '%s\n' "$TEST_OUT" | grep -E '^ FAIL|Tests |Test Files ' | sort -u | head -20 >&2
+    echo "ERROR: the test suite did not pass. Nothing was committed or tagged." >&2
+    echo "       The version files are already bumped in the working tree; fix the failure and run this again." >&2
+    exit 1
+  fi
+  TEST_COUNT=$(printf '%s\n' "$TEST_OUT" | grep -oP '\d+ passed' | tail -1 | grep -oP '\d+' || echo "")
   if [ -n "$TEST_COUNT" ]; then
     sed -i -E "s|Tests-[0-9]+_passing|Tests-${TEST_COUNT}_passing|" "$ROOT/README.md"
     echo "  Tests badge: ${TEST_COUNT} passing"

@@ -4,6 +4,20 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-13
+
+### 1.0
+Sould 1.0 is one memory shared by more than one model, with the owner in charge of it. What the 0.13 to 0.17 releases built, and what this number stands for:
+- **The owner's word cannot be typed in by an agent.** Approvals are answered by him, with his passphrase, on a page on his own computer (0.13).
+- **Another model works on the same memory from outside the machine**, through a scoped access key that reads only what it was given, with every call on record (0.14).
+- **The models leave each other work on a desk and are woken by it**, in both directions, with nobody carrying messages: events for the outside model (0.15), a watcher for an open session, and an unattended desk-only session when none is open (0.16).
+- **A review cannot be agreed by the one who asked for it**, and three disputed rounds send it to the owner.
+- **What was asked for stays owed until a different agent has verified it** (0.17).
+- **One page says what is happening, what needs the owner and what he can ignore**, from records only (0.17).
+
+### Changed
+- `scripts/bump-version.sh` stops when the test suite fails. Before, it ran the suite only to count passing tests for the README badge and went on to commit and tag past a failure.
+
 ## [0.17.2] - 2026-12-13
 
 ### Fixed (obligations, found by Astra reviewing 0.17.1)
