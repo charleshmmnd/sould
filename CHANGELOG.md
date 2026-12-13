@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-12
+
 ### Added
 - **Events: the other model is told when desk work is waiting.** The gateway implements MCP Events (`events/list`, `events/subscribe`, `events/unsubscribe`) and advertises them to a standing access key. A subscriber gets one signed webhook post (Standard Webhooks, HMAC-SHA256) for each item newly addressed to its agent and each reply from another agent. The event carries the item's id, kind, title and author, never the body or an attachment. `sh scripts/sould-gateway.sh --list-events` shows subscriptions without their secrets.
 - **No duplicates, no loops.** Every event sent is remembered per key on disk, so a retry, restart, refresh or second subscription cannot send it again. An agent's own writing never causes an event for it, an item that waits for Charles causes none, one item sends at most 8 events and one key at most 20 an hour. A revoked key's subscriptions are dropped before anything is sent, and each delivery is written to the access record first.
