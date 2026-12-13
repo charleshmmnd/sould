@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-13
+
 ### Changed (the waker, still switched off by default; from Astra's second review of 0.16.0)
 - **An unattended reply is checked and written in one statement.** The session's relay notes how many replies the thread has before each read and hands that number to the daemon with the reply (`wake.reply`). The reply is appended only while the thread still has exactly that many replies, the item is still open, and no unattended reply to the same request exists. A session that read the thread before an attended answer, a newer request, a close, an agreement or another unattended answer writes nothing. In 0.16.0 the check and the write were two steps with a gap between them.
 - **Where a reply came from is stored by the daemon, not read from its first line.** An unattended reply carries `unattended`, the request number it answers and a random reply id. The no-loop rule and the waiting list use those fields. A reply that merely types the mark is an ordinary reply.
