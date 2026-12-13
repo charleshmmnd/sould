@@ -133,4 +133,5 @@ export declare function centerSnapshot(store: CenterStore, opts?: {
     detail?: boolean;
     now?: number;
     machine?: () => MachineReading;
+    keyAgents?: string[];
 }): Promise<CenterSnapshot>;

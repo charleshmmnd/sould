@@ -11,6 +11,7 @@
  *
  * It reads. It changes nothing.
  */
+import { accessFor, mayRead } from "./access.js";
 import { DESK_MAX_ROUNDS } from "./desk.js";
 import { OBLIGATION_OWED, UNVERIFIED_ALERT_MS, askedBy, unverifiedSince } from "./obligations.js";
 import { readMachine } from "./resources.js";
@@ -183,16 +184,30 @@ export async function centerSnapshot(store, opts = {}) {
         else if (late.length)
             needs.push({ kind: "obligation", text: `${late.length} ${late.length === 1 ? "claim has" : "claims have"} stood unverified for more than 3 days`, next: "Unlock to read" });
     }
-    // A claim whose named verifier has never read or written the desk has nobody to check it:
-    // shown at once, not after three days.
+    // A claim nobody can check is shown at once, not after three days. Eligible NOW means: an
+    // agent on this computer, or one that holds a current access key (the gateway says which),
+    // and whose privacy rules allow the obligation's class. Past activity does not count: a
+    // reviewer whose key was revoked can no longer read its review. When the gateway did not
+    // say which keys exist, the only thing known is whether the agent ever touched the desk.
     if (obligations.ok && desk.ok && agents.ok) {
-        const reach = new Set(agents.rows.filter((a) => a.lastDeskWrite || a.lastKeyCall).map((a) => a.agent));
-        const stranded = owedAll.filter((o) => o.status === "claimed_done" && (!o.verifier || !reach.has(o.verifier)));
+        const ever = new Set(agents.rows.filter((a) => a.lastDeskWrite || a.lastKeyCall).map((a) => a.agent));
+        const canNow = (o) => {
+            const v = o.verifier ?? "";
+            if (!v)
+                return false;
+            const access = accessFor(v);
+            if (!mayRead(access, o.privacy))
+                return false;
+            if (access.all)
+                return true;
+            return opts.keyAgents ? opts.keyAgents.includes(v) : ever.has(v);
+        };
+        const stranded = owedAll.filter((o) => o.status === "claimed_done" && !canNow(o));
         if (detail)
             for (const o of stranded)
-                needs.push({ kind: "obligation", id: o.id, text: `"${cut(o.title, 160)}": claimed done, and ${o.verifier || "no verifier"} has never read or written the desk, so nobody can check it`, since: iso(o.updated_at), next: "Name a verifier that is connected, or check it yourself" });
+                needs.push({ kind: "obligation", id: o.id, text: `"${cut(o.title, 160)}": claimed done, and ${o.verifier || "no verifier"} cannot read its review now (no current access key, or its privacy rules exclude it), so nobody can check it`, since: iso(o.updated_at), next: "Name a verifier that is connected, issue it a key, or check it yourself" });
         else if (stranded.length)
-            needs.push({ kind: "obligation", text: `${stranded.length} ${stranded.length === 1 ? "claim has" : "claims have"} no reviewer that can reach the desk`, next: "Unlock to read" });
+            needs.push({ kind: "obligation", text: `${stranded.length} ${stranded.length === 1 ? "claim has" : "claims have"} no reviewer that can reach the desk now`, next: "Unlock to read" });
     }
     if (machine.ok)
         for (const w of machine.reading.warnings)

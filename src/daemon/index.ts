@@ -1236,7 +1236,7 @@ async function main(): Promise<void> {
     try {
       if (!globalState) throw new Error("the daemon is still starting");
       const p = (params ?? {}) as Record<string, unknown>;
-      return { ok: true, version: DAEMON_VERSION, snapshot: await centerSnapshot(globalState.store as unknown as DeskStore, { detail: p.detail === true }) };
+      return { ok: true, version: DAEMON_VERSION, snapshot: await centerSnapshot(globalState.store as unknown as DeskStore, { detail: p.detail === true, keyAgents: Array.isArray(p.keyAgents) ? p.keyAgents.filter((a): a is string => typeof a === "string").slice(0, 100) : undefined }) };
     } catch (err) {
       log.error("center snapshot failed", { err });
       return { ok: false, error: (err as Error).message };

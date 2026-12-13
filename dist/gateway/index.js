@@ -363,7 +363,9 @@ export function buildApp(opts) {
     app.get("/center/data", (req, res) => {
         void (async () => {
             const detail = Boolean(centerSession(req));
-            const out = await daemonAny("center.snapshot", { detail });
+            // Which outside agents can read their desk right now: the ones holding a current standing key.
+            const keyAgents = [...new Set(auth.listKeys().filter((k) => k.scope?.standing === true).map((k) => k.agent))];
+            const out = await daemonAny("center.snapshot", { detail, keyAgents });
             if (!out?.ok || !out.snapshot) {
                 res.status(503).json({ ok: false, error: String(out?.error ?? "the daemon gave no answer") });
                 return;

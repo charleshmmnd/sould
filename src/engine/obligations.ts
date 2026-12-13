@@ -32,7 +32,7 @@
 
 import { randomBytes } from "node:crypto";
 import { accessFor, mayRead } from "./access.js";
-import { deskPost, type DeskItem, type DeskStore } from "./desk.js";
+import { deskPost, deskRead, deskReply, type DeskItem, type DeskStore } from "./desk.js";
 
 export type ObligationStore = DeskStore;
 export const OBLIGATION_STATES = ["open", "claimed_done", "verified", "reopened", "dropped"] as const;
@@ -346,6 +346,8 @@ export async function obligationReplyProblem(store: ObligationStore, actor: Obli
   if (!o) return "";
   if (o.owner === actor.agent) return `${id} is ${actor.agent}'s own obligation. A different agent verifies it.`;
   if (o.verifier && o.verifier !== actor.agent) return `${id} was left for ${o.verifier} to verify, not ${actor.agent}.`;
+  // The same verifier answering again after its verification was recorded and the desk reply was not: let it finish.
+  if (o.status === "verified" && o.claim_id === item.claim_id && o.verified_by === actor.agent) return "";
   if (o.status !== "claimed_done" || o.claim_id !== item.claim_id) return `this review belongs to an older claim on ${id}, which is now ${o.status}. Nothing here can be verified. Look for the newer review.`;
   return verifyProblem(clean(args.evidence, EVIDENCE_MAX), o);
 }
@@ -374,6 +376,48 @@ export async function obligationFromDeskReply(
     if (e instanceof ObligationError) return null;
     throw e;
   }
+}
+
+/**
+ * A reply on the desk, in the order that cannot leave a false agreement.
+ *
+ * An agreement on a claim's review is two writes: the obligation becomes verified, and the
+ * desk item becomes agreed. The obligation goes first. If that conditional write loses, the
+ * reply is refused and nothing is on the desk. If the process dies after it and before the
+ * desk write, the obligation is verified once, the review is still open in the verifier's
+ * inbox, and answering again finishes the desk write without a second history entry. The
+ * desk never says agreed while the claim is unverified.
+ *
+ * "changes" and "disagree" go the other way round: the desk reply first, then the reopen
+ * (which closes the review). A death between them leaves the review open and the claim
+ * pending, both true.
+ */
+export async function deskReplyLinked(
+  store: ObligationStore, actor: ObligationActor, args: Record<string, unknown>, hooks: { between?: () => void | Promise<void> } = {},
+): Promise<{ item: DeskItem; done: { obligation: Obligation; outcome: "verified" | "reopened" } | null }> {
+  const before = await deskRead(store, args) as Linked;
+  const id = typeof before.obligation === "string" ? before.obligation : "";
+  const verdict = clean(args.verdict, 20) || "info";
+  if (!ID_RE.test(id) || before.kind !== "review" || verdict === "info") return { item: await deskReply(store, actor, args), done: null };
+  if (verdict !== "agree") {
+    const item = await deskReply(store, actor, args);
+    await hooks.between?.();
+    return { item, done: await obligationFromDeskReply(store, actor, before, args) };
+  }
+  const problem = await obligationReplyProblem(store, actor, before, args);
+  if (problem) throw new ObligationError(`not recorded. ${problem}`);
+  // The desk's own conditions for an agreement, checked before the obligation is touched.
+  if (before.status === "closed" || before.status === "needs_charles") throw new ObligationError(`not recorded. ${before.id} is ${before.status}.`);
+  if (before.author === actor.agent) throw new ObligationError("not recorded. A review cannot be agreed by the agent that asked for it.");
+  let o = await load(store, id);
+  const already = o.status === "verified" && o.claim_id === before.claim_id && o.verified_by === actor.agent;
+  if (!already) {
+    const done = await obligationFromDeskReply(store, actor, before, args);
+    if (!done) throw new ObligationError(`not recorded. ${id} changed while you were answering (it is ${(await load(store, id)).status}). Nothing was written; read it again.`);
+    o = done.obligation;
+  }
+  await hooks.between?.();
+  return { item: await deskReply(store, actor, args), done: { obligation: o, outcome: "verified" } };
 }
 
 function when(v: unknown): string {

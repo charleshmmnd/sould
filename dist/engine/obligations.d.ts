@@ -132,6 +132,29 @@ export declare function obligationFromDeskReply(store: ObligationStore, actor: O
     outcome: "verified" | "reopened";
 } | null>;
 /**
+ * A reply on the desk, in the order that cannot leave a false agreement.
+ *
+ * An agreement on a claim's review is two writes: the obligation becomes verified, and the
+ * desk item becomes agreed. The obligation goes first. If that conditional write loses, the
+ * reply is refused and nothing is on the desk. If the process dies after it and before the
+ * desk write, the obligation is verified once, the review is still open in the verifier's
+ * inbox, and answering again finishes the desk write without a second history entry. The
+ * desk never says agreed while the claim is unverified.
+ *
+ * "changes" and "disagree" go the other way round: the desk reply first, then the reopen
+ * (which closes the review). A death between them leaves the review open and the claim
+ * pending, both true.
+ */
+export declare function deskReplyLinked(store: ObligationStore, actor: ObligationActor, args: Record<string, unknown>, hooks?: {
+    between?: () => void | Promise<void>;
+}): Promise<{
+    item: DeskItem;
+    done: {
+        obligation: Obligation;
+        outcome: "verified" | "reopened";
+    } | null;
+}>;
+/**
  * Since when has a claim stood unverified, in milliseconds, or 0 when none does. The clock
  * starts at the first claim after the last verification, so claiming again does not reset it.
  */

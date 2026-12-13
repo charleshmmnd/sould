@@ -313,7 +313,9 @@ export function buildApp(opts: GatewayOpts) {
   app.get("/center/data", (req: CenterReq, res: Json) => {
     void (async () => {
       const detail = Boolean(centerSession(req));
-      const out = await daemonAny("center.snapshot", { detail });
+      // Which outside agents can read their desk right now: the ones holding a current standing key.
+      const keyAgents = [...new Set(auth.listKeys().filter((k) => k.scope?.standing === true).map((k) => k.agent))];
+      const out = await daemonAny("center.snapshot", { detail, keyAgents });
       if (!out?.ok || !out.snapshot) { res.status(503).json({ ok: false, error: String(out?.error ?? "the daemon gave no answer") }); return; }
       res.json({ ...(out.snapshot as Record<string, unknown>), local: centerLocal(opts.dir, detail, String(out.version ?? "")) });
     })().catch((e) => { log.error(`[gateway] center data failed: ${(e as Error).message}`); res.status(503).json({ ok: false, error: "no reading" }); });

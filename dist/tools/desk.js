@@ -3,8 +3,8 @@
  * The rules live in src/engine/desk.ts; this is the tool surface.
  */
 import { accessFor } from "../engine/access.js";
-import { DeskError, deskAttach, deskClaim, deskClose, deskFull, deskLine, deskList, deskPost, deskRead, deskReply, } from "../engine/desk.js";
-import { obligationFromDeskReply, obligationReplyProblem } from "../engine/obligations.js";
+import { DeskError, deskAttach, deskClaim, deskClose, deskFull, deskLine, deskList, deskPost, deskRead, } from "../engine/desk.js";
+import { ObligationError, deskReplyLinked } from "../engine/obligations.js";
 import { ownerCheck } from "./owner.js";
 import { OwnerError } from "../engine/owner.js";
 const say = (text) => ({ content: [{ type: "text", text }] });
@@ -94,14 +94,18 @@ export async function handleDesk(state, session, args) {
             case "claim":
                 return say(`Claimed.\n${deskLine(await deskClaim(store, actor, args))}`);
             case "reply": {
-                // A review that asks for an obligation's verification: an agreement that cannot stand
-                // as one is refused before it is written, and one that stands verifies that claim.
-                const before = await deskRead(store, args);
-                const problem = await obligationReplyProblem(store, actor, before, args);
-                if (problem)
-                    return session.scope ? refuse(`Desk: not recorded. ${problem}`) : say(`Desk: not recorded. ${problem}`);
-                const item = await deskReply(store, actor, args);
-                const done = await obligationFromDeskReply(store, actor, before, args);
+                // A review that asks for an obligation's verification is answered in the order that
+                // cannot leave the desk saying agreed while the claim is unverified (deskReplyLinked).
+                let out;
+                try {
+                    out = await deskReplyLinked(store, actor, args);
+                }
+                catch (e) {
+                    if (e instanceof ObligationError)
+                        return session.scope ? refuse(`Desk: ${e.message}`) : say(`Desk: ${e.message}`);
+                    throw e;
+                }
+                const { item, done } = out;
                 const note = item.status === "needs_charles"
                     ? "\nThat was the last round. It now waits for Charles: show him both positions."
                     : "";

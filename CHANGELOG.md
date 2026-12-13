@@ -4,6 +4,10 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Fixed (obligations, found by Astra reviewing 0.17.1)
+- **An agreement on a claim's review can no longer leave the desk saying agreed while the claim is unverified.** It is two writes. In 0.17.1 the desk reply was written first and the obligation second, so a lost conditional write or a death between them left a false agreement and took the review out of the verifier's inbox. Now the obligation is written first. If that write loses, the reply is refused and nothing is on the desk. If the process dies after it, the obligation is verified once, the review is still open in the inbox, and answering again finishes the desk write without a second history entry (`deskReplyLinked`).
+- **A reviewer is judged by what it can read now, not by having once been active.** The gateway tells the Command Center which outside agents hold a current standing key. A claim whose named verifier holds none, or whose privacy rules exclude the obligation's class, is under Needs you in the same reading.
+
 ## [0.17.1] - 2026-12-13
 
 ### Changed (obligations and the Command Center, from Astra's review of 0.17.0)

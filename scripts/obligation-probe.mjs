@@ -135,6 +135,39 @@ try {
   const down = await centerSnapshot({ isAvailable: () => false, queryFirst: async () => [], queryExec: async () => {} }, { detail: true });
   check("the database down: every record source says not read, none says zero, and Needs you says so", !down.desk.ok && !down.obligations.ok && !down.approvals.ok && down.machine.ok && down.needs.filter((n) => /could not be read/.test(n.text)).length >= 3 && !("open" in down.desk));
 
+  // 7. The two writes of an agreement, in the order that cannot leave a false one.
+  const mkClaim = async (t) => { const x = await open(t); const cl = await O.obligationClaim(store, ME, { id: x.id, ...CLAIM }); return { id: x.id, review: cl.review.id, claim: cl.obligation.claim_id }; };
+  const agree = { verdict: "agree", body: "Checked it myself.", evidence: GOOD };
+  let w = await mkClaim("interrupted between the writes");
+  check("interrupted after the obligation write: the caller is told it failed", /boom/.test(await why(O.deskReplyLinked(store, ASTRA, { id: w.review, ...agree }, { between: () => { throw new Error("boom"); } }))));
+  let ob2 = await read(w.id), rv2 = await deskRead(store, { id: w.review });
+  check("then: no false agreement (the obligation IS verified), and the review is not lost (still open in the inbox)", ob2.status === "verified" && rv2.status === "open" && (await deskFeed(store, "astra")).some((i) => i.id === w.review), `obligation ${ob2.status}, review ${rv2.status}`);
+  const retry = await O.deskReplyLinked(store, ASTRA, { id: w.review, ...agree });
+  ob2 = await read(w.id);
+  check("the retry finishes the desk write, with one verified entry in the history", retry.item.status === "agreed" && retry.done.outcome === "verified" && ob2.history.filter((h) => h.what === "verified").length === 1);
+  w = await mkClaim("lost update");
+  await O.obligationReopen(store, CODEX, { id: w.id, evidence: "It regressed before the answer landed." });
+  const stalePlan = { id: w.review, ...agree };
+  check("the conditional write loses: the agreement is refused and the desk does not say agreed", /not recorded/.test(await why(O.deskReplyLinked(store, ASTRA, stalePlan))) && (await deskRead(store, { id: w.review })).status !== "agreed" && (await read(w.id)).status === "reopened");
+  w = await mkClaim("lost update in the gap");
+  // The reopen lands after every check and before the obligation's own write: the statement decides.
+  const realFirst = store.queryExec.bind(store); let fired = false;
+  store.queryExec = async (sql, b) => { if (!fired && /SET status = 'verified'/.test(sql)) { fired = true; await realFirst(`UPDATE ${w.id} SET status = 'reopened', claim_id = NONE, history += $e`, { e: { what: "reopened", by: "codex", at: new Date().toISOString(), event_id: "race" } }); } return realFirst(sql, b); };
+  const lostMsg = await why(O.deskReplyLinked(store, ASTRA, { id: w.review, ...agree }));
+  store.queryExec = realFirst;
+  check("a reopen inside the gap: nothing verified, nothing agreed, and the reviewer is told to read again", /changed while you were answering/.test(lostMsg) && (await read(w.id)).status === "reopened" && (await deskRead(store, { id: w.review })).status === "open", lostMsg);
+  w = await mkClaim("changes interrupted");
+  await why(O.deskReplyLinked(store, ASTRA, { id: w.review, verdict: "changes", body: "The second page is still wrong." }, { between: () => { throw new Error("boom"); } }));
+  check("changes interrupted between its writes: the review is open and the claim pending, both true", (await deskRead(store, { id: w.review })).status === "open" && (await read(w.id)).status === "claimed_done");
+  check("an ordinary reply on an ordinary item is untouched", (await O.deskReplyLinked(store, ASTRA, { id: (await deskFeed(store, "astra")).find((i) => !/^Verify:/.test(i.title))?.id ?? w.review, verdict: "info", body: "Seen." })).done === null);
+
+  // 8. Eligible now, not once: a reviewer that was active and holds no key any more.
+  const had = await mkClaim("reviewer lost its access");
+  const withKey = await centerSnapshot(store, { detail: true, keyAgents: ["astra"] });
+  const noKey = await centerSnapshot(store, { detail: true, keyAgents: [] });
+  check("a reviewer with past activity and a current key is eligible", !withKey.needs.some((n) => n.id === had.id));
+  check("the same reviewer with past activity and NO current key: under Needs you at once", noKey.needs.some((n) => n.id === had.id && /cannot read its review now/.test(n.text)) && (await centerSnapshot(store, { keyAgents: [] })).needs.some((n) => /no reviewer/.test(n.text)));
+
   const gdir = join(dir, "gw"); mkdirSync(gdir);
   const stops = [];
   const call = async (m, p) => {

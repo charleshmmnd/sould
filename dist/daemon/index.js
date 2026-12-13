@@ -1271,7 +1271,7 @@ async function main() {
             if (!globalState)
                 throw new Error("the daemon is still starting");
             const p = (params ?? {});
-            return { ok: true, version: DAEMON_VERSION, snapshot: await centerSnapshot(globalState.store, { detail: p.detail === true }) };
+            return { ok: true, version: DAEMON_VERSION, snapshot: await centerSnapshot(globalState.store, { detail: p.detail === true, keyAgents: Array.isArray(p.keyAgents) ? p.keyAgents.filter((a) => typeof a === "string").slice(0, 100) : undefined }) };
         }
         catch (err) {
             log.error("center snapshot failed", { err });
