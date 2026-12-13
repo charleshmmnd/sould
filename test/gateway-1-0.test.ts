@@ -31,7 +31,7 @@ describe("small rules", () => {
   it("compares daemon versions", () => {
     expect(MIN_DAEMON_VERSION).toMatch(/^0\.14\.\d+$/);
     expect(versionAtLeast(MIN_DAEMON_VERSION, MIN_DAEMON_VERSION)).toBe(true);
-    expect(versionAtLeast("1.0.0", MIN_DAEMON_VERSION)).toBe(true);
+    expect(versionAtLeast("2.3.4", MIN_DAEMON_VERSION)).toBe(true);
     expect(versionAtLeast("0.11.9", MIN_DAEMON_VERSION)).toBe(false);
     expect(versionAtLeast("0.10.18", MIN_DAEMON_VERSION)).toBe(false);
   });

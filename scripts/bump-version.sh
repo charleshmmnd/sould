@@ -223,7 +223,11 @@ if [ "$OLD_VERSION" != "$VERSION" ]; then
       --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.git \
       --exclude=package-lock.json --exclude=CHANGELOG.md \
       . 2>/dev/null \
+    | grep -v '^\./\.claude-plugin/marketplace\.json:' \
     | awk '{ c = $0; sub(/^[^:]*:[0-9]+:/, "", c); if (tolower(c) ~ /version|badge\/v/) print }' || true)
+  # marketplace.json is left out: its "version" is the marketplace's own, fixed at 1.0.0 since
+  # the rename, and its plugin entry carries no version. It only collides when the plugin's
+  # old version happens to be 1.0.0 too, which is how this was found (2026-12-13).
   # The awk strips the "path:line:" prefix before testing. Filtering the raw
   # grep output instead matches the FILENAME — every hit in this very script
   # passed the filter because its own path contains "version".
