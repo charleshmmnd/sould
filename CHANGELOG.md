@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-13
+
 ### Fixed
 - Command Center: a note sent to another agent was reported under Needs you as a wake-up it "has not answered". A note asks for no answer, so it is no longer counted.
 
