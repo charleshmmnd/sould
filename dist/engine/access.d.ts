@@ -38,6 +38,12 @@ export declare function cleanPrivacy(v: unknown): PrivacyClass | "";
 export declare function _resetAccessCache(): void;
 export declare function loadPolicy(now?: number): AccessPolicyFile;
 export declare function accessFor(agent: string, policy?: AccessPolicyFile): AgentAccess;
+/**
+ * What a searching key may read for its agent. The owner's policy for that agent, but never
+ * "everything": a key is an outside reader, so a policy of "*" or a local agent's name falls back
+ * to the remote default, and a record with no privacy class is never handed to a key.
+ */
+export declare function keySearchAccess(agent: string, policy?: AccessPolicyFile): AgentAccess;
 /** May an agent with this access read a record of this privacy class ("" = not classified)? */
 export declare function mayRead(access: AgentAccess, privacy: string | undefined | null): boolean;
 /**
@@ -52,6 +58,13 @@ export interface KeyScope {
      * addressed to its agent, and read the memories attached to those items (see deskShared).
      */
     standing?: boolean;
+    /**
+     * A searching key (1.0.8): recall also searches the memories the owner's access policy lets
+     * its agent read, by privacy class, exactly as it would for that agent connected as an app.
+     * It stays read-only: memories only, no conversation turns, files, concepts or neighbours,
+     * and nothing that has no privacy class.
+     */
+    search?: boolean;
     /** The key's name, carried so every call on it can be written to the access record. */
     key?: string;
 }

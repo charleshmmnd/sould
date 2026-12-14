@@ -361,6 +361,7 @@ export const MCP_TOOLS = [
                 agent: { type: "string", description: "For issue_key: the agent name the key writes under, for example astra" },
                 memories: { type: "array", items: { type: "string" }, description: "For issue_key: the memory ids the key may read" },
                 standing: { type: "boolean", description: "For issue_key: true for a standing key, which can also list, read and reply on desk items addressed to its agent and read the memories attached to them" },
+                search: { type: "boolean", description: "For issue_key: true for a searching key, whose recall also searches the memories the owner's access policy lets its agent read (by privacy class). Read-only; no conversation history and nothing unclassified" },
                 desk: { type: "array", items: { type: "string" }, description: "For issue_key: the desk item ids the key may list, read and reply on" },
                 text: { type: "string", description: "For confirm_memory: the exact memory text" },
                 old_text: { type: "string", description: "For replace_belief" },

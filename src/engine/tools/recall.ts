@@ -3,7 +3,7 @@
  * Ported from souldbrain with SurrealStore/EmbeddingService injection.
  */
 
-import { accessFor, mayRead } from "../access.js";
+import { accessFor, keySearchAccess, mayRead } from "../access.js";
 import type { ProvenanceRow } from "../surreal.js";
 import { Type } from "@sinclair/typebox";
 import type { GlobalPluginState, SessionState } from "../state.js";
@@ -130,10 +130,25 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
     description: "Search your persistent memory graph for past conversations, decisions, concepts, files, reflections (lessons from past sessions) and context from previous sessions. A hit that is an alias row (ALIAS: nickname = Formal Name) is expanded to the formal name automatically. Context from past sessions is already auto-injected; check what you have before calling this.",
     parameters: recallSchema,
     execute: async (_toolCallId: string, params: { query: string; scope?: string; limit?: number }) => {
+      const { store } = state;
+      // 1.0 access keys: the key names the memories it may read, and it is handed those whatever
+      // it asks for. Only a key the owner approved as a searching key also gets a search, and
+      // that search is the class-filtered one below (memories only).
+      if (!session.scope) return search(params);
+      const named = await scopedRecall(store, session.scope.memories, session.scope.standing === true ? session.agent : undefined);
+      if (session.scope.search !== true) return named;
+      const found = await search(params);
+      const namedIds = ((named.details as { ids?: string[] } | null)?.ids ?? []);
+      const foundIds = ((found.details as { ids?: unknown[] } | null)?.ids ?? []).map(String);
+      return {
+        content: [{ type: "text" as const, text: `${found.content[0].text}\n\n=== NAMED ON THIS KEY OR ATTACHED TO ITS DESK ITEMS ===\n${named.content[0].text}` }],
+        details: { count: foundIds.length + namedIds.length, ids: [...new Set([...foundIds, ...namedIds])] },
+      };
+    },
+  };
+
+  async function search(params: { query: string; scope?: string; limit?: number }): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> | null }> {
       const { store, embeddings } = state;
-      // 1.0 access keys: no search at all. The key names the memories it may read, and it is
-      // handed those and nothing else, whatever it asks for.
-      if (session.scope) return scopedRecall(store, session.scope.memories, session.scope.standing === true ? session.agent : undefined);
       if (!embeddings.isAvailable() || !store.isAvailable()) {
         return { content: [{ type: "text" as const, text: "Memory system unavailable." }], details: null };
       }
@@ -161,7 +176,8 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
         // for it at all. Most of an older memory is unclassified, so its search goes much
         // deeper than the number of results asked for, and the access check runs BEFORE
         // ranking: the agent gets the best of what it may read, not whatever survived a cut.
-        const access = accessFor(session.agent);
+        // A searching key is always restricted, whatever the policy says about its agent.
+        const access = session.scope ? keySearchAccess(session.agent) : accessFor(session.agent);
         const restricted = !access.all;
         const limits = restricted
           ? { turn: 0, identity: 0, concept: 0, memory: RESTRICTED_SEARCH_DEPTH, artifact: 0, reflection: 0 }
@@ -314,6 +330,5 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
       } catch (err) {
         return { content: [{ type: "text" as const, text: `Memory search failed: ${err}` }], details: null };
       }
-    },
-  };
+  }
 }

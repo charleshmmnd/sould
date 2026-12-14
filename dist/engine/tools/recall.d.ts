@@ -73,25 +73,15 @@ export declare function createRecallToolDef(state: GlobalPluginState, session: S
             type: "text";
             text: string;
         }[];
-        details: null;
-    } | {
-        content: {
-            type: "text";
-            text: string;
-        }[];
         details: {
             count: number;
             ids: string[];
         };
     } | {
-        content: {
+        content: Array<{
             type: "text";
             text: string;
-        }[];
-        details: {
-            count: number;
-            ids: string[];
-            neighbor_count: number;
-        };
+        }>;
+        details: Record<string, unknown> | null;
     }>;
 };

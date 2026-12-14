@@ -4,6 +4,11 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-13
+
+### Added
+- **A searching access key.** Until now an access key read only the memories named on it or attached to its desk items, and its recall searched nothing. The owner can now approve a key with `search: true` (owner_approval, kind issue_key). Recall on such a key also runs the search an outside agent connected as an app already gets: memories only, filtered by the privacy classes the owner's access policy gives that agent (general and business unless the policy file says otherwise), with the access check before ranking. It never returns conversation turns, files, concepts, reflections or graph neighbours, never a memory with no privacy class, and a policy that gives the agent everything does not widen its key. The key stays read-only (recall and desk). The approval page says all of this in plain words; a key approved without `search` has the same content, wording and digest as before and still searches nothing.
+
 ## [1.0.7] - 2026-12-13
 
 ### Fixed

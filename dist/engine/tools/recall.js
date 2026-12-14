@@ -2,7 +2,7 @@
  * Recall tool — search the persistent memory graph.
  * Ported from souldbrain with SurrealStore/EmbeddingService injection.
  */
-import { accessFor, mayRead } from "../access.js";
+import { accessFor, keySearchAccess, mayRead } from "../access.js";
 import { Type } from "@sinclair/typebox";
 import { findRelevantSkills, formatSkillContext } from "../skills.js";
 import { swallow } from "../errors.js";
@@ -119,192 +119,207 @@ export function createRecallToolDef(state, session) {
         description: "Search your persistent memory graph for past conversations, decisions, concepts, files, reflections (lessons from past sessions) and context from previous sessions. A hit that is an alias row (ALIAS: nickname = Formal Name) is expanded to the formal name automatically. Context from past sessions is already auto-injected; check what you have before calling this.",
         parameters: recallSchema,
         execute: async (_toolCallId, params) => {
-            const { store, embeddings } = state;
-            // 1.0 access keys: no search at all. The key names the memories it may read, and it is
-            // handed those and nothing else, whatever it asks for.
-            if (session.scope)
-                return scopedRecall(store, session.scope.memories, session.scope.standing === true ? session.agent : undefined);
-            if (!embeddings.isAvailable() || !store.isAvailable()) {
-                return { content: [{ type: "text", text: "Memory system unavailable." }], details: null };
-            }
-            const maxResults = Math.min(params.limit ?? 5, 15);
-            try {
-                const queryVec = await embeddings.embed(params.query);
-                const scope = params.scope ?? "all";
-                if (scope === "skills") {
-                    const skills = await findRelevantSkills(queryVec, maxResults, store);
-                    if (skills.length === 0) {
-                        return { content: [{ type: "text", text: `No skills found matching "${params.query}".` }], details: null };
-                    }
-                    return {
-                        content: [{ type: "text", text: `Found ${skills.length} relevant skills:\n${formatSkillContext(skills)}` }],
-                        details: { count: skills.length, ids: skills.map((s) => s.id) },
-                    };
-                }
-                // 1.0 access: an agent the owner has not given full access gets only memories whose
-                // privacy class its policy allows (or that it wrote itself). Conversation turns, files,
-                // concepts, reflections and graph neighbours carry no class, so they are not searched
-                // for it at all. Most of an older memory is unclassified, so its search goes much
-                // deeper than the number of results asked for, and the access check runs BEFORE
-                // ranking: the agent gets the best of what it may read, not whatever survived a cut.
-                const access = accessFor(session.agent);
-                const restricted = !access.all;
-                const limits = restricted
-                    ? { turn: 0, identity: 0, concept: 0, memory: RESTRICTED_SEARCH_DEPTH, artifact: 0, reflection: 0 }
-                    : {
-                        turn: scope === "all" || scope === "turns" ? maxResults : 0,
-                        identity: 0,
-                        concept: scope === "all" || scope === "concepts" ? maxResults : 0,
-                        memory: scope === "all" || scope === "memories" ? maxResults : 0,
-                        artifact: scope === "all" || scope === "artifacts" ? maxResults : 0,
-                        reflection: scope === "all" || scope === "reflections" ? maxResults : 0,
-                    };
-                const wantReflections = limits.reflection > 0;
-                const reflectionRows = async (vec) => {
-                    if (!wantReflections)
-                        return [];
-                    const refl = await retrieveReflections(vec, maxResults, store, session.projectId || undefined)
-                        .catch((e) => { swallow.warn("recall:reflections", e); return []; });
-                    return refl.map((r) => ({
-                        id: r.id, text: r.text, table: "reflection", score: r.score ?? 0,
-                        category: r.category, timestamp: r.createdAt,
-                    }));
-                };
-                const lexical = (text, vec) => (typeof store.fulltextSearch === "function"
-                    ? store.fulltextSearch(text, limits, vec)
-                    : Promise.resolve([])).catch((e) => { swallow.warn("recall:fulltext", e); return []; });
-                const [vectorResults, lexicalResults, reflections] = await Promise.all([
-                    store.vectorSearch(queryVec, session.sessionId, limits),
-                    lexical(params.query, queryVec),
-                    reflectionRows(queryVec),
-                ]);
-                const results = fuseRecallArms([...vectorResults, ...reflections], lexicalResults);
-                // Alias expansion: a nickname query that lands on an alias row pulls in
-                // the formal name's own rows, so "the SEO lady" returns the Kati Henken
-                // facts and not only the row that says who she is.
-                const targets = aliasTargetsFrom(results.slice(0, 8).map((r) => String(r.text ?? "")))
-                    .filter((t) => !queryNamesTarget(params.query, t))
-                    .slice(0, 2);
-                for (const target of targets) {
-                    try {
-                        const tVec = await embeddings.embed(target);
-                        const [v2, l2, r2] = await Promise.all([
-                            store.vectorSearch(tVec, session.sessionId, limits),
-                            lexical(target, tVec),
-                            reflectionRows(tVec),
-                        ]);
-                        const have = new Set(results.map((r) => String(r.id)));
-                        const extra = fuseRecallArms([...v2, ...r2], l2).filter((r) => !have.has(String(r.id))).slice(0, maxResults);
-                        for (const r of extra)
-                            results.push({ ...r, viaAlias: target });
-                    }
-                    catch (e) {
-                        swallow("recall:alias", e);
-                    }
-                }
-                results.sort((a, b) => b.fused - a.fused);
-                const topIds = results
-                    .slice(0, Math.min(maxResults, 8))
-                    .map((r) => r.id);
-                let neighbors = [];
-                if (topIds.length > 0) {
-                    try {
-                        const expanded = await store.graphExpand(topIds, queryVec);
-                        const existingIds = new Set(results.map((r) => r.id));
-                        neighbors = expanded.filter((n) => !existingIds.has(n.id));
-                    }
-                    catch (e) {
-                        swallow("recall:graphExpand", e);
-                    }
-                }
-                // Phase 2: keep neighbors separate so output surfaces graph-walk neighborhood
-                // distinctly from primary vector hits. Gives grounding skills a clearer
-                // signal about which items are direct matches vs. cross-linked context.
-                // Rank primary results through the real stack — semantic dedup + the
-                // bge-reranker-v2-m3 cross-encoder — instead of raw cosine. Deliberate
-                // recalls were previously ranked WORSE than passive auto-injection.
-                // (ACAN/WMR are intentionally skipped here: their recency/utility signals
-                //  suit auto-injection; a deliberate recall wants pure semantic relevance.)
-                // Candidates go to dedup and the cross-encoder in FUSED order, so an
-                // exact-term hit with a low cosine is still inside the reranked window.
-                const scored = results.map((r) => ({ ...r, finalScore: r.score ?? 0 }));
-                const aliasOf = new Map(results.filter((r) => r.viaAlias).map((r) => [String(r.id), r.viaAlias]));
-                let deduped = deduplicateResults(scored);
-                let prov = new Map();
-                let withheld = 0;
-                if (restricted) {
-                    const before = deduped.length;
-                    try {
-                        prov = await store.getProvenance(deduped.map((r) => String(r.id)));
-                        deduped = deduped.filter((r) => {
-                            if (r.table !== "memory")
-                                return false;
-                            const p = prov.get(String(r.id));
-                            // An agent always reads back what it wrote itself.
-                            return p?.author === session.agent || mayRead(access, p?.privacy);
-                        });
-                    }
-                    catch {
-                        // If the classes cannot be read, nothing is handed over: not knowing is not a yes.
-                        deduped = [];
-                    }
-                    withheld = before - deduped.length;
-                }
-                const reranked = await rerankResults(deduped, params.query);
-                // When the cross-encoder did not run (five or fewer candidates, model
-                // unavailable, breaker open) nothing carries a crossScore; keep the
-                // fused order then, since sorting by cosine would bury the lexical hits.
-                const crossRan = reranked.some((r) => r.crossScore !== undefined);
-                const primary = (crossRan ? [...reranked].sort((a, b) => b.finalScore - a.finalScore) : reranked)
-                    .slice(0, maxResults);
-                const primaryIds = new Set(primary.map(r => r.id));
-                let neighborList = neighbors.filter(n => !primaryIds.has(n.id)).slice(0, 5);
-                const all = primary;
-                // 1.0 authorship: say who wrote a memory and whether it was checked, so a reader
-                // can tell one model's assumption from a verified fact.
-                if (restricted)
-                    neighborList = [];
-                else {
-                    try {
-                        prov = await store.getProvenance(all.map((r) => String(r.id)));
-                    }
-                    catch { /* display only */ }
-                }
-                if (all.length === 0) {
-                    const why = withheld > 0 ? ` ${withheld} result(s) exist but are outside what the owner's access policy lets ${session.agent} read.` : "";
-                    return { content: [{ type: "text", text: `No memories found matching "${params.query}".${why}` }], details: null };
-                }
-                const formatted = all.map((r, i) => {
-                    const tag = r.table === "turn" ? `[${r.role ?? "turn"}]`
-                        : r.table === "reflection" ? `[reflection/${r.category ?? "lesson"}]`
-                            : `[${r.table}]`;
-                    const time = r.timestamp ? ` (${new Date(r.timestamp).toLocaleDateString()})` : "";
-                    const score = ` score:${r.finalScore.toFixed(2)}`;
-                    const via = aliasOf.has(String(r.id)) ? ` (via alias: ${aliasOf.get(String(r.id))})` : "";
-                    const p = prov.get(String(r.id));
-                    const by = p?.author
-                        ? ` by:${p.author}${p.author_model ? "/" + p.author_model : ""} ${p.verify_status ?? "assumed"}`
-                            + (p.charles_confirmed ? " charles-confirmed" : "")
-                            + (p.origin_source ? ` from:${p.origin_source}${p.original_date ? " " + String(p.original_date).slice(0, 10) : ""}` : "")
-                        : (p?.verify_status === "disputed" ? " disputed" : "");
-                    return `${i + 1}. ${tag}${time}${score}${by}${via}\n   ${stripStructuralTags((r.text ?? "").slice(0, 300))}`;
-                }).join("\n\n");
-                const neighborBlock = neighborList.length > 0
-                    ? "\n\n=== GRAPH NEIGHBORS (" + neighborList.length + ") ===\n" +
-                        neighborList.map((n, i) => {
-                            const tag = `[${n.table}]`;
-                            const score = n.score ? ` score:${n.score.toFixed(2)}` : "";
-                            return `${i + 1}. ${tag}${score}\n   ${stripStructuralTags((n.text ?? "").slice(0, 200))}`;
-                        }).join("\n\n")
-                    : "";
-                return {
-                    content: [{ type: "text", text: `Found ${all.length} results for "${params.query}":\n\n${formatted}${neighborBlock}` }],
-                    details: { count: all.length, ids: all.map((r) => r.id), neighbor_count: neighborList.length },
-                };
-            }
-            catch (err) {
-                return { content: [{ type: "text", text: `Memory search failed: ${err}` }], details: null };
-            }
+            const { store } = state;
+            // 1.0 access keys: the key names the memories it may read, and it is handed those whatever
+            // it asks for. Only a key the owner approved as a searching key also gets a search, and
+            // that search is the class-filtered one below (memories only).
+            if (!session.scope)
+                return search(params);
+            const named = await scopedRecall(store, session.scope.memories, session.scope.standing === true ? session.agent : undefined);
+            if (session.scope.search !== true)
+                return named;
+            const found = await search(params);
+            const namedIds = (named.details?.ids ?? []);
+            const foundIds = (found.details?.ids ?? []).map(String);
+            return {
+                content: [{ type: "text", text: `${found.content[0].text}\n\n=== NAMED ON THIS KEY OR ATTACHED TO ITS DESK ITEMS ===\n${named.content[0].text}` }],
+                details: { count: foundIds.length + namedIds.length, ids: [...new Set([...foundIds, ...namedIds])] },
+            };
         },
     };
+    async function search(params) {
+        const { store, embeddings } = state;
+        if (!embeddings.isAvailable() || !store.isAvailable()) {
+            return { content: [{ type: "text", text: "Memory system unavailable." }], details: null };
+        }
+        const maxResults = Math.min(params.limit ?? 5, 15);
+        try {
+            const queryVec = await embeddings.embed(params.query);
+            const scope = params.scope ?? "all";
+            if (scope === "skills") {
+                const skills = await findRelevantSkills(queryVec, maxResults, store);
+                if (skills.length === 0) {
+                    return { content: [{ type: "text", text: `No skills found matching "${params.query}".` }], details: null };
+                }
+                return {
+                    content: [{ type: "text", text: `Found ${skills.length} relevant skills:\n${formatSkillContext(skills)}` }],
+                    details: { count: skills.length, ids: skills.map((s) => s.id) },
+                };
+            }
+            // 1.0 access: an agent the owner has not given full access gets only memories whose
+            // privacy class its policy allows (or that it wrote itself). Conversation turns, files,
+            // concepts, reflections and graph neighbours carry no class, so they are not searched
+            // for it at all. Most of an older memory is unclassified, so its search goes much
+            // deeper than the number of results asked for, and the access check runs BEFORE
+            // ranking: the agent gets the best of what it may read, not whatever survived a cut.
+            // A searching key is always restricted, whatever the policy says about its agent.
+            const access = session.scope ? keySearchAccess(session.agent) : accessFor(session.agent);
+            const restricted = !access.all;
+            const limits = restricted
+                ? { turn: 0, identity: 0, concept: 0, memory: RESTRICTED_SEARCH_DEPTH, artifact: 0, reflection: 0 }
+                : {
+                    turn: scope === "all" || scope === "turns" ? maxResults : 0,
+                    identity: 0,
+                    concept: scope === "all" || scope === "concepts" ? maxResults : 0,
+                    memory: scope === "all" || scope === "memories" ? maxResults : 0,
+                    artifact: scope === "all" || scope === "artifacts" ? maxResults : 0,
+                    reflection: scope === "all" || scope === "reflections" ? maxResults : 0,
+                };
+            const wantReflections = limits.reflection > 0;
+            const reflectionRows = async (vec) => {
+                if (!wantReflections)
+                    return [];
+                const refl = await retrieveReflections(vec, maxResults, store, session.projectId || undefined)
+                    .catch((e) => { swallow.warn("recall:reflections", e); return []; });
+                return refl.map((r) => ({
+                    id: r.id, text: r.text, table: "reflection", score: r.score ?? 0,
+                    category: r.category, timestamp: r.createdAt,
+                }));
+            };
+            const lexical = (text, vec) => (typeof store.fulltextSearch === "function"
+                ? store.fulltextSearch(text, limits, vec)
+                : Promise.resolve([])).catch((e) => { swallow.warn("recall:fulltext", e); return []; });
+            const [vectorResults, lexicalResults, reflections] = await Promise.all([
+                store.vectorSearch(queryVec, session.sessionId, limits),
+                lexical(params.query, queryVec),
+                reflectionRows(queryVec),
+            ]);
+            const results = fuseRecallArms([...vectorResults, ...reflections], lexicalResults);
+            // Alias expansion: a nickname query that lands on an alias row pulls in
+            // the formal name's own rows, so "the SEO lady" returns the Kati Henken
+            // facts and not only the row that says who she is.
+            const targets = aliasTargetsFrom(results.slice(0, 8).map((r) => String(r.text ?? "")))
+                .filter((t) => !queryNamesTarget(params.query, t))
+                .slice(0, 2);
+            for (const target of targets) {
+                try {
+                    const tVec = await embeddings.embed(target);
+                    const [v2, l2, r2] = await Promise.all([
+                        store.vectorSearch(tVec, session.sessionId, limits),
+                        lexical(target, tVec),
+                        reflectionRows(tVec),
+                    ]);
+                    const have = new Set(results.map((r) => String(r.id)));
+                    const extra = fuseRecallArms([...v2, ...r2], l2).filter((r) => !have.has(String(r.id))).slice(0, maxResults);
+                    for (const r of extra)
+                        results.push({ ...r, viaAlias: target });
+                }
+                catch (e) {
+                    swallow("recall:alias", e);
+                }
+            }
+            results.sort((a, b) => b.fused - a.fused);
+            const topIds = results
+                .slice(0, Math.min(maxResults, 8))
+                .map((r) => r.id);
+            let neighbors = [];
+            if (topIds.length > 0) {
+                try {
+                    const expanded = await store.graphExpand(topIds, queryVec);
+                    const existingIds = new Set(results.map((r) => r.id));
+                    neighbors = expanded.filter((n) => !existingIds.has(n.id));
+                }
+                catch (e) {
+                    swallow("recall:graphExpand", e);
+                }
+            }
+            // Phase 2: keep neighbors separate so output surfaces graph-walk neighborhood
+            // distinctly from primary vector hits. Gives grounding skills a clearer
+            // signal about which items are direct matches vs. cross-linked context.
+            // Rank primary results through the real stack — semantic dedup + the
+            // bge-reranker-v2-m3 cross-encoder — instead of raw cosine. Deliberate
+            // recalls were previously ranked WORSE than passive auto-injection.
+            // (ACAN/WMR are intentionally skipped here: their recency/utility signals
+            //  suit auto-injection; a deliberate recall wants pure semantic relevance.)
+            // Candidates go to dedup and the cross-encoder in FUSED order, so an
+            // exact-term hit with a low cosine is still inside the reranked window.
+            const scored = results.map((r) => ({ ...r, finalScore: r.score ?? 0 }));
+            const aliasOf = new Map(results.filter((r) => r.viaAlias).map((r) => [String(r.id), r.viaAlias]));
+            let deduped = deduplicateResults(scored);
+            let prov = new Map();
+            let withheld = 0;
+            if (restricted) {
+                const before = deduped.length;
+                try {
+                    prov = await store.getProvenance(deduped.map((r) => String(r.id)));
+                    deduped = deduped.filter((r) => {
+                        if (r.table !== "memory")
+                            return false;
+                        const p = prov.get(String(r.id));
+                        // An agent always reads back what it wrote itself.
+                        return p?.author === session.agent || mayRead(access, p?.privacy);
+                    });
+                }
+                catch {
+                    // If the classes cannot be read, nothing is handed over: not knowing is not a yes.
+                    deduped = [];
+                }
+                withheld = before - deduped.length;
+            }
+            const reranked = await rerankResults(deduped, params.query);
+            // When the cross-encoder did not run (five or fewer candidates, model
+            // unavailable, breaker open) nothing carries a crossScore; keep the
+            // fused order then, since sorting by cosine would bury the lexical hits.
+            const crossRan = reranked.some((r) => r.crossScore !== undefined);
+            const primary = (crossRan ? [...reranked].sort((a, b) => b.finalScore - a.finalScore) : reranked)
+                .slice(0, maxResults);
+            const primaryIds = new Set(primary.map(r => r.id));
+            let neighborList = neighbors.filter(n => !primaryIds.has(n.id)).slice(0, 5);
+            const all = primary;
+            // 1.0 authorship: say who wrote a memory and whether it was checked, so a reader
+            // can tell one model's assumption from a verified fact.
+            if (restricted)
+                neighborList = [];
+            else {
+                try {
+                    prov = await store.getProvenance(all.map((r) => String(r.id)));
+                }
+                catch { /* display only */ }
+            }
+            if (all.length === 0) {
+                const why = withheld > 0 ? ` ${withheld} result(s) exist but are outside what the owner's access policy lets ${session.agent} read.` : "";
+                return { content: [{ type: "text", text: `No memories found matching "${params.query}".${why}` }], details: null };
+            }
+            const formatted = all.map((r, i) => {
+                const tag = r.table === "turn" ? `[${r.role ?? "turn"}]`
+                    : r.table === "reflection" ? `[reflection/${r.category ?? "lesson"}]`
+                        : `[${r.table}]`;
+                const time = r.timestamp ? ` (${new Date(r.timestamp).toLocaleDateString()})` : "";
+                const score = ` score:${r.finalScore.toFixed(2)}`;
+                const via = aliasOf.has(String(r.id)) ? ` (via alias: ${aliasOf.get(String(r.id))})` : "";
+                const p = prov.get(String(r.id));
+                const by = p?.author
+                    ? ` by:${p.author}${p.author_model ? "/" + p.author_model : ""} ${p.verify_status ?? "assumed"}`
+                        + (p.charles_confirmed ? " charles-confirmed" : "")
+                        + (p.origin_source ? ` from:${p.origin_source}${p.original_date ? " " + String(p.original_date).slice(0, 10) : ""}` : "")
+                    : (p?.verify_status === "disputed" ? " disputed" : "");
+                return `${i + 1}. ${tag}${time}${score}${by}${via}\n   ${stripStructuralTags((r.text ?? "").slice(0, 300))}`;
+            }).join("\n\n");
+            const neighborBlock = neighborList.length > 0
+                ? "\n\n=== GRAPH NEIGHBORS (" + neighborList.length + ") ===\n" +
+                    neighborList.map((n, i) => {
+                        const tag = `[${n.table}]`;
+                        const score = n.score ? ` score:${n.score.toFixed(2)}` : "";
+                        return `${i + 1}. ${tag}${score}\n   ${stripStructuralTags((n.text ?? "").slice(0, 200))}`;
+                    }).join("\n\n")
+                : "";
+            return {
+                content: [{ type: "text", text: `Found ${all.length} results for "${params.query}":\n\n${formatted}${neighborBlock}` }],
+                details: { count: all.length, ids: all.map((r) => r.id), neighbor_count: neighborList.length },
+            };
+        }
+        catch (err) {
+            return { content: [{ type: "text", text: `Memory search failed: ${err}` }], details: null };
+        }
+    }
 }

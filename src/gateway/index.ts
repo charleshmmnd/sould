@@ -445,7 +445,7 @@ async function main(): Promise<void> {
   const flag = (name: string) => { const i = process.argv.indexOf(name); return i >= 0 ? (process.argv[i + 1] ?? "") : null; };
   if (process.argv.includes("--list-keys")) {
     const keys = auth.listKeys();
-    console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}${k.scope?.standing === true ? `, standing (desk items addressed to ${k.agent} and what is attached to them)` : ""}, approved as ${k.approval}`).join("\n") : "No access keys.");
+    console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}${k.scope?.standing === true ? `, standing (desk items addressed to ${k.agent} and what is attached to them)` : ""}${k.scope?.search === true ? `, searching (memories the access policy lets ${k.agent} read)` : ""}, approved as ${k.approval}`).join("\n") : "No access keys.");
     return;
   }
   if (process.argv.includes("--list-events")) {
@@ -500,9 +500,9 @@ async function main(): Promise<void> {
   const issueId = flag("--issue-key");
   if (issueId !== null) {
     // The approval is spent in the daemon, which hands back exactly what the owner approved.
-    const out = await ipc.call("owner.page", { sessionId: "gateway-keys", args: { op: "redeem", id: issueId, kind: "issue_key" } }, 60_000) as { ok?: boolean; error?: string; content?: { name: string; agent: string; memories: string[]; desk: string[]; standing?: boolean } };
+    const out = await ipc.call("owner.page", { sessionId: "gateway-keys", args: { op: "redeem", id: issueId, kind: "issue_key" } }, 60_000) as { ok?: boolean; error?: string; content?: { name: string; agent: string; memories: string[]; desk: string[]; standing?: boolean; search?: boolean } };
     if (!out?.ok || !out.content) { console.error(`[gateway] no key issued: ${out?.error ?? "the daemon gave no answer"}`); process.exitCode = 1; await ipc.close?.(); return; }
-    const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk, standing: out.content.standing === true }, issueId);
+    const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk, standing: out.content.standing === true, search: out.content.search === true }, issueId);
     console.error(`[gateway] access key ${out.content.name} issued for the agent ${out.content.agent}. Its value is in ${file} (not shown here).`);
     await ipc.close?.();
     return;

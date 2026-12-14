@@ -536,7 +536,7 @@ async function main() {
     const flag = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? (process.argv[i + 1] ?? "") : null; };
     if (process.argv.includes("--list-keys")) {
         const keys = auth.listKeys();
-        console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}${k.scope?.standing === true ? `, standing (desk items addressed to ${k.agent} and what is attached to them)` : ""}, approved as ${k.approval}`).join("\n") : "No access keys.");
+        console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}${k.scope?.standing === true ? `, standing (desk items addressed to ${k.agent} and what is attached to them)` : ""}${k.scope?.search === true ? `, searching (memories the access policy lets ${k.agent} read)` : ""}, approved as ${k.approval}`).join("\n") : "No access keys.");
         return;
     }
     if (process.argv.includes("--list-events")) {
@@ -616,7 +616,7 @@ async function main() {
             await ipc.close?.();
             return;
         }
-        const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk, standing: out.content.standing === true }, issueId);
+        const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk, standing: out.content.standing === true, search: out.content.search === true }, issueId);
         console.error(`[gateway] access key ${out.content.name} issued for the agent ${out.content.agent}. Its value is in ${file} (not shown here).`);
         await ipc.close?.();
         return;

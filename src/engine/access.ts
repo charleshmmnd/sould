@@ -78,6 +78,17 @@ export function accessFor(agent: string, policy: AccessPolicyFile = loadPolicy()
   return { all: false, classes: new Set(REMOTE_DEFAULT), unclassified: false };
 }
 
+/**
+ * What a searching key may read for its agent. The owner's policy for that agent, but never
+ * "everything": a key is an outside reader, so a policy of "*" or a local agent's name falls back
+ * to the remote default, and a record with no privacy class is never handed to a key.
+ */
+export function keySearchAccess(agent: string, policy: AccessPolicyFile = loadPolicy()): AgentAccess {
+  const a = accessFor(agent, policy);
+  if (a.all) return { all: false, classes: new Set(REMOTE_DEFAULT), unclassified: false };
+  return { all: false, classes: a.classes, unclassified: false };
+}
+
 /** May an agent with this access read a record of this privacy class ("" = not classified)? */
 export function mayRead(access: AgentAccess, privacy: string | undefined | null): boolean {
   if (access.all) return true;
@@ -98,6 +109,13 @@ export interface KeyScope {
    * addressed to its agent, and read the memories attached to those items (see deskShared).
    */
   standing?: boolean;
+  /**
+   * A searching key (1.0.8): recall also searches the memories the owner's access policy lets
+   * its agent read, by privacy class, exactly as it would for that agent connected as an app.
+   * It stays read-only: memories only, no conversation turns, files, concepts or neighbours,
+   * and nothing that has no privacy class.
+   */
+  search?: boolean;
   /** The key's name, carried so every call on it can be written to the access record. */
   key?: string;
 }
@@ -121,6 +139,7 @@ export function cleanScope(raw: unknown): KeyScope | undefined {
   const scope: KeyScope = { memories: idList(o.memories, MEMORY_ID), desk: idList(o.desk, DESK_ID) };
   // Only the exact value true widens a key. Anything else leaves it at the named ids.
   if (o.standing === true) scope.standing = true;
+  if (o.search === true) scope.search = true;
   if (typeof o.key === "string" && /^[a-z0-9][a-z0-9-]{2,39}$/.test(o.key)) scope.key = o.key;
   return scope;
 }

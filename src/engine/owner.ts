@@ -110,10 +110,13 @@ export function actionContent(kind: ApprovalKind, args: Record<string, unknown>)
       const asked = (Array.isArray(args.memories) ? args.memories.length : 0) + (Array.isArray(args.desk) ? args.desk.length : 0);
       if (args.standing !== undefined && args.standing !== true && args.standing !== false) throw new OwnerError(`issue_key: "standing" must be true or false`);
       const standing = args.standing === true;
-      if (scope.memories.length + scope.desk.length === 0 && !standing) throw new OwnerError(`issue_key needs "memories" and/or "desk" (the ids the key may read), or "standing": true`);
+      if (args.search !== undefined && args.search !== true && args.search !== false) throw new OwnerError(`issue_key: "search" must be true or false`);
+      const search = args.search === true;
+      if (scope.memories.length + scope.desk.length === 0 && !standing && !search) throw new OwnerError(`issue_key needs "memories" and/or "desk" (the ids the key may read), or "standing": true, or "search": true`);
       if (scope.memories.length + scope.desk.length !== asked) throw new OwnerError(`issue_key: every id must look like memory:abc or desk_item:abc, with no repeats, at most ${KEY_SCOPE_MAX} of each`);
       // "standing" is part of what the owner reads and approves only when it is asked for.
-      return standing ? { name, agent, memories: scope.memories, desk: scope.desk, standing: true } : { name, agent, memories: scope.memories, desk: scope.desk };
+      // The same holds for "search": a key approved without it has the content it always had.
+      return { name, agent, memories: scope.memories, desk: scope.desk, ...(standing ? { standing: true } : {}), ...(search ? { search: true } : {}) };
     }
     default:
       throw new OwnerError(`Unknown approval kind. Use one of ${APPROVAL_KINDS.join(", ")}.`);
@@ -132,7 +135,7 @@ export function describe(kind: ApprovalKind, c: Record<string, unknown>): string
     case "replace_belief": return `Replace an old belief, even where another agent wrote it.\nOld: ${c.old_text}\nNew: ${c.new_text}`;
     case "privacy_apply": return `Write the suggested privacy class onto every unclassified memory in: ${(c.classes as string[]).join(", ")}. This decides what agents outside this machine may read.`;
     case "desk_decision": return `Close desk item ${c.id} as decided by you:\n${c.resolution}`;
-    case "issue_key": return `Issue an access key named "${c.name}" for the agent "${c.agent}".\nIt can read only these memories: ${(c.memories as string[]).join(", ") || "none"}\nIt can list, read and reply on only these desk items: ${(c.desk as string[]).join(", ") || "none"}\n${c.standing === true ? `It is a standing key. It can also list, read and reply on any desk item addressed to "${c.agent}", now or later, and read a memory attached to such an item while the item is open, the attachment has not been withdrawn, and the memory's privacy class is one "${c.agent}" may read.\nIt cannot post or close desk items, approve anything, deploy, spend, or save, change or replace any memory. Every call it makes is recorded.\n` : ""}It cannot search, save, replace or see anything else. It works until you revoke it.`;
+    case "issue_key": return `Issue an access key named "${c.name}" for the agent "${c.agent}".\nIt can read only these memories: ${(c.memories as string[]).join(", ") || "none"}\nIt can list, read and reply on only these desk items: ${(c.desk as string[]).join(", ") || "none"}\n${c.standing === true ? `It is a standing key. It can also list, read and reply on any desk item addressed to "${c.agent}", now or later, and read a memory attached to such an item while the item is open, the attachment has not been withdrawn, and the memory's privacy class is one "${c.agent}" may read.\nIt cannot post or close desk items, approve anything, deploy, spend, or save, change or replace any memory. Every call it makes is recorded.\n` : ""}${c.search === true ? `It is a searching key. It can search the memories whose privacy class your access policy lets "${c.agent}" read (general and business unless your policy file says otherwise), now and as more are classified. It cannot read a memory that has no privacy class, any conversation history, file, concept or reflection.\nIt cannot save, replace or see anything else. It works until you revoke it.` : `It cannot search, save, replace or see anything else. It works until you revoke it.`}`;
     case "drop_obligation": return `Drop obligation ${c.id} as it stands at revision ${c.revision}: it will not be done and will stop being owed.\nReason given: ${c.reason}`;
     case "connect_app": return `Let the app "${c.app}" read and write the shared memory as the agent "${c.agent}".`;
   }

@@ -60,6 +60,17 @@ export function accessFor(agent, policy = loadPolicy()) {
         return { all: true, classes: new Set(PRIVACY_CLASSES), unclassified: true };
     return { all: false, classes: new Set(REMOTE_DEFAULT), unclassified: false };
 }
+/**
+ * What a searching key may read for its agent. The owner's policy for that agent, but never
+ * "everything": a key is an outside reader, so a policy of "*" or a local agent's name falls back
+ * to the remote default, and a record with no privacy class is never handed to a key.
+ */
+export function keySearchAccess(agent, policy = loadPolicy()) {
+    const a = accessFor(agent, policy);
+    if (a.all)
+        return { all: false, classes: new Set(REMOTE_DEFAULT), unclassified: false };
+    return { all: false, classes: a.classes, unclassified: false };
+}
 /** May an agent with this access read a record of this privacy class ("" = not classified)? */
 export function mayRead(access, privacy) {
     if (access.all)
@@ -89,6 +100,8 @@ export function cleanScope(raw) {
     // Only the exact value true widens a key. Anything else leaves it at the named ids.
     if (o.standing === true)
         scope.standing = true;
+    if (o.search === true)
+        scope.search = true;
     if (typeof o.key === "string" && /^[a-z0-9][a-z0-9-]{2,39}$/.test(o.key))
         scope.key = o.key;
     return scope;

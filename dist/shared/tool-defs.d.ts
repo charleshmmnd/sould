@@ -738,6 +738,10 @@ export declare const MCP_TOOLS: readonly [{
                 readonly type: "boolean";
                 readonly description: "For issue_key: true for a standing key, which can also list, read and reply on desk items addressed to its agent and read the memories attached to them";
             };
+            readonly search: {
+                readonly type: "boolean";
+                readonly description: "For issue_key: true for a searching key, whose recall also searches the memories the owner's access policy lets its agent read (by privacy class). Read-only; no conversation history and nothing unclassified";
+            };
             readonly desk: {
                 readonly type: "array";
                 readonly items: {
