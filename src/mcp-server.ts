@@ -459,6 +459,7 @@ const TOOLS = [
         standing: { type: "boolean", description: "For issue_key: true for a standing key, which can also list, read and reply on desk items addressed to its agent and read the memories attached to them" },
         search: { type: "boolean", description: "For issue_key: true for a searching key, whose recall also searches the memories the owner's access policy lets its agent read (by privacy class). Read-only; no conversation history and nothing unclassified" },
         reads: { type: "object", description: "For issue_key: what the key may search, each part chosen separately: { classes: [privacy classes of memory], unclassified: true|false (memories with no class), history: true|false (conversation turns), knowledge: true|false (concepts, files, reflections, skills) }. A record that mentions a credential is never shown to a key" },
+        service: { type: "string", description: "For issue_key with reads: a short plain name for where the agent runs, shown to the owner so he knows where results go, for example \"ChatGPT, run by OpenAI\"" },
         writes: { type: "array", items: { type: "string" }, description: "For issue_key: privacy classes the key may save new imported memories in. Must be inside reads.classes. One item per call, 20 a day, 2,000 characters each" },
         desk: { type: "array", items: { type: "string" }, description: "For issue_key: the desk item ids the key may list, read and reply on" },
         text: { type: "string", description: "For confirm_memory: the exact memory text" },

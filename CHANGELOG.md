@@ -4,6 +4,14 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.11] - 2026-12-13
+
+### Changed
+- The approval page for a key with choices was rewritten after an independent review of the 1.0.10 wording. It now names where results go (a new optional `service` on the request, for example "ChatGPT, run by OpenAI"), says the choices can include private material and whole conversation turns, says they replace the agent's usual search policy and that narrowing the policy later does not narrow the key, describes the credential filter as a filter that may miss some records and block harmless ones (the page no longer says "never"), says desk text is not filtered, describes saving separately from reading, and says what the access record keeps: time, tool and ids, not the search text.
+
+### Fixed
+- The credential filter now also covers memories named on a key and memories attached to its desk items. In 1.0.10 it covered searches only.
+
 ## [1.0.10] - 2026-12-13
 
 ### Added

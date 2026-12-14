@@ -126,6 +126,10 @@ export function actionContent(kind: ApprovalKind, args: Record<string, unknown>)
         if (!clean) throw new OwnerError(`issue_key: "reads" opens nothing. Leave it out, or name what it opens`);
         reads = { classes: PRIVACY_CLASSES.filter((c) => clean.classes.includes(c)), ...(clean.unclassified ? { unclassified: true } : {}), ...(clean.history ? { history: true } : {}), ...(clean.knowledge ? { knowledge: true } : {}) };
       }
+      // Where what the key reads ends up, in the owner's words for it ("ChatGPT, run by OpenAI").
+      // Only shown; it changes nothing the key can do. Asked for with choices only.
+      const service = typeof args.service === "string" ? args.service.replace(/[^\w .,()'-]/g, "").trim().slice(0, 80) : "";
+      if (args.service !== undefined && (!service || !reads)) throw new OwnerError(`issue_key: "service" is a short plain name for where the agent runs, and goes with "reads"`);
       let writes: PrivacyClass[] | undefined;
       if (args.writes !== undefined) {
         const w = Array.isArray(args.writes) ? args.writes : null;
@@ -138,7 +142,7 @@ export function actionContent(kind: ApprovalKind, args: Record<string, unknown>)
       if (scope.memories.length + scope.desk.length !== asked) throw new OwnerError(`issue_key: every id must look like memory:abc or desk_item:abc, with no repeats, at most ${KEY_SCOPE_MAX} of each`);
       // "standing" is part of what the owner reads and approves only when it is asked for.
       // The same holds for "search": a key approved without it has the content it always had.
-      return { name, agent, memories: scope.memories, desk: scope.desk, ...(standing ? { standing: true } : {}), ...(search ? { search: true } : {}), ...(reads ? { reads } : {}), ...(writes ? { writes } : {}) };
+      return { name, agent, memories: scope.memories, desk: scope.desk, ...(standing ? { standing: true } : {}), ...(search ? { search: true } : {}), ...(reads ? { reads } : {}), ...(writes ? { writes } : {}), ...(service ? { service } : {}) };
     }
     default:
       throw new OwnerError(`Unknown approval kind. Use one of ${APPROVAL_KINDS.join(", ")}.`);
@@ -165,29 +169,37 @@ export function describe(kind: ApprovalKind, c: Record<string, unknown>): string
       const r = c.reads as KeyReads;
       const w = (c.writes as string[] | undefined) ?? [];
       const yn = (b: unknown) => (b === true ? "YES" : "no");
+      const any = (c.memories as string[]).length > 0;
       return [
         `Issue an access key named "${c.name}" for the agent ${who}.`,
         ``,
-        `DESK`,
-        c.standing === true ? `It can list, read and reply on any desk item addressed to ${who}, now or later, and read what is attached to such an item.` : `It can list, read and reply on only these desk items: ${(c.desk as string[]).join(", ") || "none"}`,
+        `WHERE WHAT IT READS GOES`,
+        c.service ? `${who} runs in ${c.service}. When ${who} searches or reads the desk, Sould sends what it returns there, off this computer.` : `${who} runs in an outside service. When ${who} searches or reads the desk, Sould sends what it returns there, off this computer.`,
+        `The choices below can include private material${r.history === true ? " and complete conversation turns" : ""}.`,
         ``,
-        `WHAT IT MAY SEARCH AND READ (each line was asked for separately)`,
+        `WHAT IT MAY SEARCH (these are the settings requested; each line is separate. To choose fewer, deny this and ask for a narrower one)`,
         ...PRIVACY_CLASSES.map((p) => `Memories classed ${p}: ${yn(r.classes.includes(p))}`),
         `Memories that have no privacy class (most of what was saved before December 2026, whatever they are about): ${yn(r.unclassified)}`,
         `Your conversation history with Claude Code, word for word: ${yn(r.history)}`,
         `Concepts, files, reflections, reasoning notes and skills: ${yn(r.knowledge)}`,
-        `Memories named on this key regardless of the above: ${(c.memories as string[]).join(", ") || "none"}`,
+        `These choices replace the usual search policy for ${who} on this key. Narrowing that policy later will not narrow this key: revoke the key to narrow it.`,
         ``,
-        `NEVER SHOWN TO IT, whatever is chosen above: a record that mentions or contains a password, key, token or other credential. This is a word and pattern rule. It withholds far more than it needs to, and it can still miss a secret written in an unusual way.`,
+        `THE DESK`,
+        c.standing === true ? `It can list, read and reply on any desk item addressed to ${who}, now or later, and read a memory attached to such an item, whatever the choices above say, because someone attached it on purpose.` : `It can list, read and reply on only these desk items: ${(c.desk as string[]).join(", ") || "none"}`,
+        any ? `It can also read these memories by name, whatever the choices above say: ${(c.memories as string[]).join(", ")}` : `No memory is named on this key.`,
         ``,
-        `WHERE IT GOES: everything this key reads on a search leaves this computer and goes to the outside service that runs ${who}.`,
+        `THE CREDENTIAL FILTER`,
+        `Sould tries to withhold any memory, turn or other record that mentions or contains a password, key, token or other credential, in searches, in named memories and in attached ones. It is a word and pattern filter: it may miss some and it blocks harmless records too. The text of desk items and replies is not filtered.`,
         ``,
-        `WHAT IT MAY SAVE`,
+        `WHAT IT MAY SAVE (separate from reading; reading does not give this)`,
         w.length
-          ? `New memories classed: ${w.join(", ")}. One per call, at most ${KEY_IMPORT_PER_DAY} in any 24 hours, at most ${KEY_IMPORT_MAX_CHARS} characters each, nothing that mentions a credential. Each is stored under the name ${who}, marked as imported, never as verified or confirmed by you, never replaces a record that is already here, and can be read by anyone allowed to read its class.`
+          ? `New memories classed: ${w.join(", ")}. One per call, at most ${KEY_IMPORT_PER_DAY} in any 24 hours, at most ${KEY_IMPORT_MAX_CHARS} characters each, and the credential filter applies. The size limit is only a size limit: it does not stop a pasted piece of conversation. Each item is stored under the name ${who}, marked as imported, never as verified or confirmed by you, and never replaces a record that is already here. Claude Code and anyone allowed to read its class can then find it. This gives nobody direct access to the history kept by the service ${who} runs in: only what ${who} chooses to save arrives.`
           : `Nothing.`,
         ``,
-        `It cannot change, replace or delete any memory, post or close desk items, approve anything, deploy or spend. Every call it makes is recorded. It works until you revoke it.`,
+        `THE RECORD`,
+        `Every call on this key is recorded on this computer: the time, the tool, and the ids of what was handed over. The search text itself is not kept in that record.`,
+        ``,
+        `It cannot change, replace or delete any memory, post or close desk items, approve anything, deploy or spend. It stays active until you revoke it.`,
       ].join("\n");
     }
     case "drop_obligation": return `Drop obligation ${c.id} as it stands at revision ${c.revision}: it will not be done and will stop being owed.\nReason given: ${c.reason}`;

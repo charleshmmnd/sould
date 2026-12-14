@@ -746,6 +746,10 @@ export declare const MCP_TOOLS: readonly [{
                 readonly type: "object";
                 readonly description: "For issue_key: what the key may search, each part chosen separately: { classes: [privacy classes of memory], unclassified: true|false (memories with no class), history: true|false (conversation turns), knowledge: true|false (concepts, files, reflections, skills) }. A record that mentions a credential is never shown to a key";
             };
+            readonly service: {
+                readonly type: "string";
+                readonly description: "For issue_key with reads: a short plain name for where the agent runs, shown to the owner so he knows where results go, for example \"ChatGPT, run by OpenAI\"";
+            };
             readonly writes: {
                 readonly type: "array";
                 readonly items: {

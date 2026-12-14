@@ -162,15 +162,31 @@ describe("recall on a key with choices", () => {
   });
 });
 
+describe("named and attached memories pass the credential filter too (1.0.11)", () => {
+  it("a named memory that mentions a credential is left out, and the plain one is kept", async () => {
+    const { scopedRecall } = await import("../src/engine/tools/recall.js");
+    const rows: Record<string, string> = { "memory:plain": "a plain named note", "memory:sec": `named but holds ${FAKE.openai}` };
+    const store = { isAvailable: () => true, queryFirst: async (sql: string) => { const m = sql.match(/FROM (memory:\w+)$/); return m && rows[m[1]!] ? [{ id: m[1], text: rows[m[1]!], active: true }] : []; } };
+    const out = await scopedRecall(store as never, ["memory:plain", "memory:sec"]);
+    expect((out.details as { ids: string[] }).ids).toEqual(["memory:plain"]);
+    expect(JSON.stringify(out)).not.toContain(FAKE.openai);
+  });
+});
+
 describe("the approval the owner reads", () => {
   const base = { name: "astra-desk", agent: "astra", standing: true };
-  it("names every choice on its own line, where it goes, and the limit of the credential rule", () => {
-    const c = actionContent("issue_key", { ...base, reads: { classes: ["business", "general"], history: true }, writes: ["general"] });
+  it("names every choice on its own line, where it goes, what is logged, and the limits of the filter", () => {
+    const c = actionContent("issue_key", { ...base, service: "ChatGPT, run by OpenAI", reads: { classes: ["business", "general"], history: true }, writes: ["general"] });
     expect(c.reads).toEqual({ classes: ["general", "business"], history: true });
     const t = describeApproval("issue_key", c);
-    for (const line of ["Memories classed general: YES", "Memories classed business: YES", "Memories classed family: no", "Memories classed legal: no", "Memories classed financial: no", "Memories classed personal: no",
-      "whatever they are about): no", "word for word: YES", "reasoning notes and skills: no", "leaves this computer", "can still miss a secret", "New memories classed: general.", `at most ${KEY_IMPORT_PER_DAY} in any 24 hours`]) expect(t, line).toContain(line);
-    expect(describeApproval("issue_key", actionContent("issue_key", { ...base, reads: { classes: ["general"] } }))).toContain("WHAT IT MAY SAVE\nNothing.");
+    for (const line of ['"astra" runs in ChatGPT, run by OpenAI.', "off this computer", "and complete conversation turns", "Memories classed general: YES", "Memories classed business: YES", "Memories classed family: no", "Memories classed legal: no", "Memories classed financial: no", "Memories classed personal: no",
+      "whatever they are about): no", "word for word: YES", "reasoning notes and skills: no", "replace the usual search policy", "it may miss some and it blocks harmless records too", "desk items and replies is not filtered", "reading does not give this", "New memories classed: general.", `at most ${KEY_IMPORT_PER_DAY} in any 24 hours`, "does not stop a pasted piece of conversation", "The search text itself is not kept", "until you revoke it"]) expect(t, line).toContain(line);
+    expect(t).not.toMatch(/NEVER SHOWN|never shown/);
+    const plain = describeApproval("issue_key", actionContent("issue_key", { ...base, reads: { classes: ["general"] } }));
+    expect(plain).toContain("reading does not give this)\nNothing.");
+    expect(plain).toContain("runs in an outside service");
+    expect(plain).not.toContain("complete conversation turns");
+    expect(() => actionContent("issue_key", { ...base, service: "ChatGPT" })).toThrow(/goes with "reads"/);
   });
   it("a different choice is a different approval", () => {
     const d = (reads: unknown, writes?: unknown) => digestOf("issue_key", actionContent("issue_key", { ...base, reads, ...(writes ? { writes } : {}) }));

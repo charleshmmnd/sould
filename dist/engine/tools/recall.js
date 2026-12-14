@@ -95,13 +95,14 @@ export async function scopedRecall(store, ids, standingFor) {
             continue;
         const rows = await store.queryFirst(`SELECT id, text, active FROM ${id}`);
         const r = rows[0];
-        if (r && r.active !== false && typeof r.text === "string")
+        // 1.0.11: the credential filter covers what is named on a key too, not only what it searches.
+        if (r && r.active !== false && typeof r.text === "string" && !mentionsCredential(r.text))
             found.push({ id, text: stripStructuralTags(r.text) });
     }
     if (standingFor) {
         // A standing key: also what is attached, right now, to open desk items addressed to its agent.
         for (const s of await deskShared(store, standingFor)) {
-            if (!found.some((f) => f.id === s.id))
+            if (!found.some((f) => f.id === s.id) && !mentionsCredential(s.text))
                 found.push({ id: s.id, text: stripStructuralTags(s.text), item: s.item });
         }
     }
