@@ -11,6 +11,8 @@ import { gatewayTools } from "../src/gateway/index.js";
 import { scopedCall } from "../src/engine/access-log.js";
 import type { GlobalPluginState } from "../src/engine/state.js";
 
+const attachedNow: Array<{ id: string; text: string; item: string }> = [];
+vi.mock("../src/engine/desk.js", async (orig) => ({ ...(await orig() as Record<string, unknown>), deskShared: vi.fn(async () => attachedNow) }));
 vi.mock("../src/engine/commit.js", () => ({ commitKnowledge: vi.fn(async () => ({ id: "memory:new1" })) }));
 
 const FAKE = {
@@ -170,6 +172,27 @@ describe("named and attached memories pass the credential filter too (1.0.11)", 
     const out = await scopedRecall(store as never, ["memory:plain", "memory:sec"]);
     expect((out.details as { ids: string[] }).ids).toEqual(["memory:plain"]);
     expect(JSON.stringify(out)).not.toContain(FAKE.openai);
+  });
+});
+
+describe("what a key call returns and what the record keeps (1.0.11)", () => {
+  it("an attached memory that mentions a credential is left out; the plain attachment is kept", async () => {
+    const { scopedRecall } = await import("../src/engine/tools/recall.js");
+    attachedNow.length = 0;
+    attachedNow.push({ id: "memory:att1", text: "a plain attached note", item: "desk_item:d1" }, { id: "memory:att2", text: `attached but holds ${FAKE.jwt}`, item: "desk_item:d1" });
+    const store = { isAvailable: () => true, queryFirst: async () => [] };
+    const out = await scopedRecall(store as never, [], "astra");
+    attachedNow.length = 0;
+    expect((out.details as { ids: string[] }).ids).toEqual(["memory:att1"]);
+    expect(out.content[0]!.text).toBe("This access key reads 1 memory:\n[memory:att1] (attached to desk_item:d1) a plain attached note");
+    expect(JSON.stringify(out)).not.toContain(FAKE.jwt);
+  });
+  it("the record of a key call holds ids and no query text", async () => {
+    const { keyAccessEntry } = await import("../src/engine/access-log.js");
+    const result = { content: [{ type: "text", text: "Found 1 results" }], details: { count: 1, ids: ["memory:gen"], neighbor_count: 0 } };
+    const entry = keyAccessEntry({ memories: [], desk: [], key: "k" }, "astra", "recall", { query: "a private question" }, result);
+    expect(entry).toEqual({ key: "k", agent: "astra", tool: "recall", action: "recall", target: "", outcome: "allowed", returned: ["memory:gen"] });
+    expect(JSON.stringify(entry)).not.toContain("private question");
   });
 });
 
