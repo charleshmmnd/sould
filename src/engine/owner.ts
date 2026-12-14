@@ -21,7 +21,7 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LOCAL_AGENTS, KEY_SCOPE_MAX, cleanScope } from "./access.js";
+import { LOCAL_AGENTS, KEY_SCOPE_MAX, cleanScope, PRIVACY_CLASSES, KEY_IMPORT_PER_DAY, KEY_IMPORT_MAX_CHARS, type KeyReads, type PrivacyClass } from "./access.js";
 
 export interface OwnerStore {
   isAvailable(): boolean;
@@ -112,11 +112,33 @@ export function actionContent(kind: ApprovalKind, args: Record<string, unknown>)
       const standing = args.standing === true;
       if (args.search !== undefined && args.search !== true && args.search !== false) throw new OwnerError(`issue_key: "search" must be true or false`);
       const search = args.search === true;
-      if (scope.memories.length + scope.desk.length === 0 && !standing && !search) throw new OwnerError(`issue_key needs "memories" and/or "desk" (the ids the key may read), or "standing": true, or "search": true`);
+      // 1.0.10: what the key may search beyond the named ids, and what it may save. Each part is
+      // asked for by name and checked strictly, so the page shows exactly what was requested.
+      let reads: KeyReads | undefined;
+      if (args.reads !== undefined) {
+        const r = (args.reads && typeof args.reads === "object" && !Array.isArray(args.reads) ? args.reads : null) as Record<string, unknown> | null;
+        if (!r) throw new OwnerError(`issue_key: "reads" must be an object: { classes: [...], unclassified, history, knowledge }`);
+        const classes = Array.isArray(r.classes) ? r.classes : [];
+        if (classes.some((c) => typeof c !== "string" || !(PRIVACY_CLASSES as readonly string[]).includes(c)) || new Set(classes).size !== classes.length) throw new OwnerError(`issue_key: "reads.classes" must be a list from ${PRIVACY_CLASSES.join(", ")}, with no repeats`);
+        for (const f of ["unclassified", "history", "knowledge"]) if (r[f] !== undefined && r[f] !== true && r[f] !== false) throw new OwnerError(`issue_key: "reads.${f}" must be true or false`);
+        if (Object.keys(r).some((k) => !["classes", "unclassified", "history", "knowledge"].includes(k))) throw new OwnerError(`issue_key: "reads" takes only classes, unclassified, history and knowledge`);
+        const clean = cleanScope({ reads: r })!.reads;
+        if (!clean) throw new OwnerError(`issue_key: "reads" opens nothing. Leave it out, or name what it opens`);
+        reads = { classes: PRIVACY_CLASSES.filter((c) => clean.classes.includes(c)), ...(clean.unclassified ? { unclassified: true } : {}), ...(clean.history ? { history: true } : {}), ...(clean.knowledge ? { knowledge: true } : {}) };
+      }
+      let writes: PrivacyClass[] | undefined;
+      if (args.writes !== undefined) {
+        const w = Array.isArray(args.writes) ? args.writes : null;
+        if (!w || !w.length || w.some((c) => typeof c !== "string" || !(PRIVACY_CLASSES as readonly string[]).includes(c)) || new Set(w).size !== w.length) throw new OwnerError(`issue_key: "writes" must be a list from ${PRIVACY_CLASSES.join(", ")}, with no repeats`);
+        const readable = reads?.classes ?? [];
+        if (w.some((c) => !readable.includes(c as PrivacyClass))) throw new OwnerError(`issue_key: every class in "writes" must also be in "reads.classes": a key does not save what it may not read`);
+        writes = PRIVACY_CLASSES.filter((c) => w.includes(c));
+      }
+      if (scope.memories.length + scope.desk.length === 0 && !standing && !search && !reads) throw new OwnerError(`issue_key needs "memories" and/or "desk" (the ids the key may read), or "standing": true, or "search": true, or "reads"`);
       if (scope.memories.length + scope.desk.length !== asked) throw new OwnerError(`issue_key: every id must look like memory:abc or desk_item:abc, with no repeats, at most ${KEY_SCOPE_MAX} of each`);
       // "standing" is part of what the owner reads and approves only when it is asked for.
       // The same holds for "search": a key approved without it has the content it always had.
-      return { name, agent, memories: scope.memories, desk: scope.desk, ...(standing ? { standing: true } : {}), ...(search ? { search: true } : {}) };
+      return { name, agent, memories: scope.memories, desk: scope.desk, ...(standing ? { standing: true } : {}), ...(search ? { search: true } : {}), ...(reads ? { reads } : {}), ...(writes ? { writes } : {}) };
     }
     default:
       throw new OwnerError(`Unknown approval kind. Use one of ${APPROVAL_KINDS.join(", ")}.`);
@@ -135,7 +157,39 @@ export function describe(kind: ApprovalKind, c: Record<string, unknown>): string
     case "replace_belief": return `Replace an old belief, even where another agent wrote it.\nOld: ${c.old_text}\nNew: ${c.new_text}`;
     case "privacy_apply": return `Write the suggested privacy class onto every unclassified memory in: ${(c.classes as string[]).join(", ")}. This decides what agents outside this machine may read.`;
     case "desk_decision": return `Close desk item ${c.id} as decided by you:\n${c.resolution}`;
-    case "issue_key": return `Issue an access key named "${c.name}" for the agent "${c.agent}".\nIt can read only these memories: ${(c.memories as string[]).join(", ") || "none"}\nIt can list, read and reply on only these desk items: ${(c.desk as string[]).join(", ") || "none"}\n${c.standing === true ? `It is a standing key. It can also list, read and reply on any desk item addressed to "${c.agent}", now or later, and read a memory attached to such an item while the item is open, the attachment has not been withdrawn, and the memory's privacy class is one "${c.agent}" may read.\nIt cannot post or close desk items, approve anything, deploy, spend, or save, change or replace any memory. Every call it makes is recorded.\n` : ""}${c.search === true ? `It is a searching key. It can search the memories whose privacy class your access policy lets "${c.agent}" read (general and business unless your policy file says otherwise), now and as more are classified. It cannot read a memory that has no privacy class, any conversation history, file, concept or reflection.\nIt cannot save, replace or see anything else. It works until you revoke it.` : `It cannot search, save, replace or see anything else. It works until you revoke it.`}`;
+    case "issue_key": { const base = `Issue an access key named "${c.name}" for the agent "${c.agent}".\nIt can read only these memories: ${(c.memories as string[]).join(", ") || "none"}\nIt can list, read and reply on only these desk items: ${(c.desk as string[]).join(", ") || "none"}\n${c.standing === true ? `It is a standing key. It can also list, read and reply on any desk item addressed to "${c.agent}", now or later, and read a memory attached to such an item while the item is open, the attachment has not been withdrawn, and the memory's privacy class is one "${c.agent}" may read.\nIt cannot post or close desk items, approve anything, deploy, spend, or save, change or replace any memory. Every call it makes is recorded.\n` : ""}${c.search === true ? `It is a searching key. It can search the memories whose privacy class your access policy lets "${c.agent}" read (general and business unless your policy file says otherwise), now and as more are classified. It cannot read a memory that has no privacy class, any conversation history, file, concept or reflection.\nIt cannot save, replace or see anything else. It works until you revoke it.` : `It cannot search, save, replace or see anything else. It works until you revoke it.`}`;
+      if (!c.reads) return base;
+      // A key with 1.0.10 choices is described from the top, one line per choice, so no older
+      // sentence can contradict them. A key without them reads exactly as it always did.
+      const who = `"${c.agent}"`;
+      const r = c.reads as KeyReads;
+      const w = (c.writes as string[] | undefined) ?? [];
+      const yn = (b: unknown) => (b === true ? "YES" : "no");
+      return [
+        `Issue an access key named "${c.name}" for the agent ${who}.`,
+        ``,
+        `DESK`,
+        c.standing === true ? `It can list, read and reply on any desk item addressed to ${who}, now or later, and read what is attached to such an item.` : `It can list, read and reply on only these desk items: ${(c.desk as string[]).join(", ") || "none"}`,
+        ``,
+        `WHAT IT MAY SEARCH AND READ (each line was asked for separately)`,
+        ...PRIVACY_CLASSES.map((p) => `Memories classed ${p}: ${yn(r.classes.includes(p))}`),
+        `Memories that have no privacy class (most of what was saved before December 2026, whatever they are about): ${yn(r.unclassified)}`,
+        `Your conversation history with Claude Code, word for word: ${yn(r.history)}`,
+        `Concepts, files, reflections, reasoning notes and skills: ${yn(r.knowledge)}`,
+        `Memories named on this key regardless of the above: ${(c.memories as string[]).join(", ") || "none"}`,
+        ``,
+        `NEVER SHOWN TO IT, whatever is chosen above: a record that mentions or contains a password, key, token or other credential. This is a word and pattern rule. It withholds far more than it needs to, and it can still miss a secret written in an unusual way.`,
+        ``,
+        `WHERE IT GOES: everything this key reads on a search leaves this computer and goes to the outside service that runs ${who}.`,
+        ``,
+        `WHAT IT MAY SAVE`,
+        w.length
+          ? `New memories classed: ${w.join(", ")}. One per call, at most ${KEY_IMPORT_PER_DAY} in any 24 hours, at most ${KEY_IMPORT_MAX_CHARS} characters each, nothing that mentions a credential. Each is stored under the name ${who}, marked as imported, never as verified or confirmed by you, never replaces a record that is already here, and can be read by anyone allowed to read its class.`
+          : `Nothing.`,
+        ``,
+        `It cannot change, replace or delete any memory, post or close desk items, approve anything, deploy or spend. Every call it makes is recorded. It works until you revoke it.`,
+      ].join("\n");
+    }
     case "drop_obligation": return `Drop obligation ${c.id} as it stands at revision ${c.revision}: it will not be done and will stop being owed.\nReason given: ${c.reason}`;
     case "connect_app": return `Let the app "${c.app}" read and write the shared memory as the agent "${c.agent}".`;
   }

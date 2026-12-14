@@ -742,6 +742,17 @@ export declare const MCP_TOOLS: readonly [{
                 readonly type: "boolean";
                 readonly description: "For issue_key: true for a searching key, whose recall also searches the memories the owner's access policy lets its agent read (by privacy class). Read-only; no conversation history and nothing unclassified";
             };
+            readonly reads: {
+                readonly type: "object";
+                readonly description: "For issue_key: what the key may search, each part chosen separately: { classes: [privacy classes of memory], unclassified: true|false (memories with no class), history: true|false (conversation turns), knowledge: true|false (concepts, files, reflections, skills) }. A record that mentions a credential is never shown to a key";
+            };
+            readonly writes: {
+                readonly type: "array";
+                readonly items: {
+                    readonly type: "string";
+                };
+                readonly description: "For issue_key: privacy classes the key may save new imported memories in. Must be inside reads.classes. One item per call, 20 a day, 2,000 characters each";
+            };
             readonly desk: {
                 readonly type: "array";
                 readonly items: {

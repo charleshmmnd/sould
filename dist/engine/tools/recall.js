@@ -2,7 +2,7 @@
  * Recall tool — search the persistent memory graph.
  * Ported from souldbrain with SurrealStore/EmbeddingService injection.
  */
-import { accessFor, keySearchAccess, mayRead } from "../access.js";
+import { accessFor, keyReadAccess, mayRead, mentionsCredential } from "../access.js";
 import { Type } from "@sinclair/typebox";
 import { findRelevantSkills, formatSkillContext } from "../skills.js";
 import { swallow } from "../errors.js";
@@ -126,7 +126,7 @@ export function createRecallToolDef(state, session) {
             if (!session.scope)
                 return search(params);
             const named = await scopedRecall(store, session.scope.memories, session.scope.standing === true ? session.agent : undefined);
-            if (session.scope.search !== true)
+            if (session.scope.search !== true && !session.scope.reads)
                 return named;
             const found = await search(params);
             const namedIds = (named.details?.ids ?? []);
@@ -146,8 +146,15 @@ export function createRecallToolDef(state, session) {
         try {
             const queryVec = await embeddings.embed(params.query);
             const scope = params.scope ?? "all";
+            // 1.0.10: a key reads beyond classed memories only where the owner chose it on the key
+            // (reads), and never a record that mentions a credential. Hidden rows are dropped before
+            // ranking and before anything is counted, so the answer does not show that they exist.
+            const reads = session.scope?.reads;
+            const onKey = Boolean(session.scope);
             if (scope === "skills") {
-                const skills = await findRelevantSkills(queryVec, maxResults, store);
+                // A key reads skills only when the owner opened the rest of the graph to it. (1.0.8 and 1.0.9 let a
+                // searching key that asked for scope "skills" through to the skill list.)
+                const skills = onKey && reads?.knowledge !== true ? [] : (await findRelevantSkills(queryVec, maxResults, store)).filter((s) => !onKey || !mentionsCredential(s));
                 if (skills.length === 0) {
                     return { content: [{ type: "text", text: `No skills found matching "${params.query}".` }], details: null };
                 }
@@ -163,10 +170,17 @@ export function createRecallToolDef(state, session) {
             // deeper than the number of results asked for, and the access check runs BEFORE
             // ranking: the agent gets the best of what it may read, not whatever survived a cut.
             // A searching key is always restricted, whatever the policy says about its agent.
-            const access = session.scope ? keySearchAccess(session.agent) : accessFor(session.agent);
+            const access = session.scope ? keyReadAccess(session.scope, session.agent) : accessFor(session.agent);
             const restricted = !access.all;
             const limits = restricted
-                ? { turn: 0, identity: 0, concept: 0, memory: RESTRICTED_SEARCH_DEPTH, artifact: 0, reflection: 0 }
+                ? {
+                    turn: reads?.history === true && (scope === "all" || scope === "turns") ? maxResults : 0,
+                    identity: 0,
+                    concept: reads?.knowledge === true && (scope === "all" || scope === "concepts") ? maxResults : 0,
+                    memory: !reads || scope === "all" || scope === "memories" ? RESTRICTED_SEARCH_DEPTH : 0,
+                    artifact: reads?.knowledge === true && (scope === "all" || scope === "artifacts") ? maxResults : 0,
+                    reflection: reads?.knowledge === true && (scope === "all" || scope === "reflections") ? maxResults : 0,
+                }
                 : {
                     turn: scope === "all" || scope === "turns" ? maxResults : 0,
                     identity: 0,
@@ -194,7 +208,8 @@ export function createRecallToolDef(state, session) {
                 lexical(params.query, queryVec),
                 reflectionRows(queryVec),
             ]);
-            const results = fuseRecallArms([...vectorResults, ...reflections], lexicalResults);
+            const shown = (rows) => (onKey ? rows.filter((r) => !mentionsCredential(r.text)) : rows);
+            const results = shown(fuseRecallArms([...vectorResults, ...reflections], lexicalResults));
             // Alias expansion: a nickname query that lands on an alias row pulls in
             // the formal name's own rows, so "the SEO lady" returns the Kati Henken
             // facts and not only the row that says who she is.
@@ -210,7 +225,7 @@ export function createRecallToolDef(state, session) {
                         reflectionRows(tVec),
                     ]);
                     const have = new Set(results.map((r) => String(r.id)));
-                    const extra = fuseRecallArms([...v2, ...r2], l2).filter((r) => !have.has(String(r.id))).slice(0, maxResults);
+                    const extra = shown(fuseRecallArms([...v2, ...r2], l2)).filter((r) => !have.has(String(r.id))).slice(0, maxResults);
                     for (const r of extra)
                         results.push({ ...r, viaAlias: target });
                 }
@@ -227,7 +242,7 @@ export function createRecallToolDef(state, session) {
                 try {
                     const expanded = await store.graphExpand(topIds, queryVec);
                     const existingIds = new Set(results.map((r) => r.id));
-                    neighbors = expanded.filter((n) => !existingIds.has(n.id));
+                    neighbors = shown(expanded).filter((n) => !existingIds.has(n.id));
                 }
                 catch (e) {
                     swallow("recall:graphExpand", e);
@@ -253,11 +268,13 @@ export function createRecallToolDef(state, session) {
                 try {
                     prov = await store.getProvenance(deduped.map((r) => String(r.id)));
                     deduped = deduped.filter((r) => {
+                        // What is not a memory carries no class. A key gets it only by the owner's choice.
                         if (r.table !== "memory")
-                            return false;
+                            return r.table === "turn" ? reads?.history === true : reads?.knowledge === true;
                         const p = prov.get(String(r.id));
-                        // An agent always reads back what it wrote itself.
-                        return p?.author === session.agent || mayRead(access, p?.privacy);
+                        // An app-connected agent reads back what it wrote itself. A key does not: on a key
+                        // authorship is provenance only, and every read goes by the key's current scope.
+                        return (!onKey && p?.author === session.agent) || mayRead(access, p?.privacy);
                     });
                 }
                 catch {

@@ -20,7 +20,7 @@
 import type { GlobalPluginState, SessionState } from "../engine/state.js";
 import { commitKnowledge } from "../engine/commit.js";
 import { stripStructuralTags } from "../engine/sanitize.js";
-import { PRIVACY_CLASSES } from "../engine/access.js";
+import { PRIVACY_CLASSES, mentionsCredential, KEY_IMPORT_PER_DAY, KEY_IMPORT_MAX_CHARS } from "../engine/access.js";
 import { readContribution } from "./record-finding.js";
 
 const KINDS: readonly string[] = ["fact", "preference", "decision", "inference", "correction"];
@@ -46,6 +46,22 @@ export async function handleImportMemories(
     return say('Error: `source` is required, for the call or on every item: where this knowledge comes from (for example "chatgpt-memory" or "chatgpt-export 2026-12").');
   }
 
+  // 1.0.10, a call on an access key: only the classes the owner chose for saving, one item a
+  // call, a daily count, a size limit, and nothing that mentions a credential. Not knowing the
+  // day's count is not a yes.
+  const onKey = Boolean(session.scope);
+  const mayWrite = session.scope?.writes ?? [];
+  let savedToday = 0;
+  if (onKey) {
+    if (mayWrite.length === 0) return say("Error: this access key may not save memories.");
+    if (items.length !== 1) return say("Error: an access key saves one item per call.");
+    try {
+      const rows = await state.store.queryFirst<{ n: number }>(`SELECT count() AS n FROM memory WHERE author = $a AND imported_at > time::now() - 1d GROUP ALL`, { a: session.agent });
+      savedToday = Number(rows[0]?.n ?? 0);
+    } catch { return say("Error: the day's count could not be read, so nothing was saved. Try again shortly."); }
+    if (savedToday >= KEY_IMPORT_PER_DAY) return say(`Error: this access key has saved ${KEY_IMPORT_PER_DAY} items in the last 24 hours, which is its limit.`);
+  }
+
   const results: Array<Record<string, unknown>> = [];
   let added = 0, known = 0, refused = 0;
   for (const [n, raw] of items.entries()) {
@@ -58,6 +74,9 @@ export async function handleImportMemories(
       : text.length > 4000 ? "text is over 4,000 characters: split it into separate items"
       : !KINDS.includes(kind) ? `kind must be one of: ${KINDS.join(", ")}`
       : !extra.privacy ? `privacy is required, one of: ${PRIVACY_CLASSES.join(", ")}`
+      : onKey && text.length > KEY_IMPORT_MAX_CHARS ? `text is over ${KEY_IMPORT_MAX_CHARS} characters, the limit for an access key`
+      : onKey && !(mayWrite as string[]).includes(extra.privacy) ? `this access key may save only in: ${mayWrite.join(", ")}. Do not relabel private material to fit`
+      : onKey && (mentionsCredential(text) || mentionsCredential(item)) ? "the item mentions a credential, which an access key never saves"
       : "";
     if (problem) { refused++; results.push({ item: n + 1, refused: problem }); continue; }
 

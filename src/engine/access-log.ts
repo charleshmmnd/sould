@@ -7,7 +7,7 @@
  * account for later is a read that should not have happened.
  */
 
-import { SCOPED_KEY_TOOLS, type KeyScope } from "./access.js";
+import { keyTools, type KeyScope } from "./access.js";
 
 export interface AccessLogStore {
   isAvailable(): boolean;
@@ -93,8 +93,9 @@ export async function scopedCall(
   store: AccessLogStore, scope: KeyScope, agent: string, tool: string, args: Record<string, unknown>,
   run: () => Promise<unknown>, onError: (msg: string, err: unknown) => void = () => {},
 ): Promise<unknown> {
-  const outside = !SCOPED_KEY_TOOLS.has(tool);
-  let out: unknown = { content: [{ type: "text", text: `This access key does not include the ${tool} tool. It can use: ${[...SCOPED_KEY_TOOLS].join(", ")}.` }] };
+  const allowed = keyTools(scope);
+  const outside = !allowed.has(tool);
+  let out: unknown = { content: [{ type: "text", text: `This access key does not include the ${tool} tool. It can use: ${[...allowed].join(", ")}.` }] };
   if (!outside) {
     try { out = await run(); }
     catch (err) {

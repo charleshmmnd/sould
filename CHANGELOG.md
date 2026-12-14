@@ -4,6 +4,17 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.10] - 2026-12-13
+
+### Added
+- **Key choices.** The owner can open more of the memory to an access key, one part at a time, on one approval: which privacy classes of memory, memories that have no class, conversation history, and the rest of the graph (concepts, files, reflections, reasoning notes, skills). Asked for with `reads` on owner_approval kind issue_key. The approval page shows every part as its own yes or no line, says that what the key reads leaves the computer for the outside service that runs the agent, and says what the key may save. When a key carries choices they alone decide its search; the access policy file is not consulted.
+- **A key that may save.** `writes` names the privacy classes a key may save new imported memories in, always inside the classes it reads. It then gets import_memories as a third tool, with limits: one item per call, 20 in any 24 hours, 2,000 characters, the class must be on its list. Items are stored under the agent's name, marked imported, never verified, and never replace a record.
+- **Credentials never reach a key.** A record that mentions or contains a password, key, token or other credential is dropped from every key's search before ranking, in every kind of result, and a key cannot save one. The rule is words plus secret shapes, leans far toward withholding, and is stated on the approval page as a rule that can still miss an unusually written secret.
+
+### Fixed
+- A searching key (1.0.8, 1.0.9) that asked recall for scope "skills" was given the skill list. A key now reads skills only when the owner opened the rest of the graph to it.
+- On a key, authorship no longer opens a class: a key reads only what its current scope allows, including what its agent wrote.
+
 ## [1.0.9] - 2026-12-13
 
 ### Fixed

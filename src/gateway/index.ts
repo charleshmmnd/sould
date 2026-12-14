@@ -36,7 +36,7 @@ import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/
 import { IpcClient } from "../mcp-client/ipc-client.js";
 import { ensureDaemon } from "../mcp-client/daemon-spawn.js";
 import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
-import { RESTRICTED_AGENT_TOOLS, SCOPED_KEY_TOOLS, type KeyScope } from "../engine/access.js";
+import { RESTRICTED_AGENT_TOOLS, keyTools, type KeyScope } from "../engine/access.js";
 import { log } from "../engine/log.js";
 import { GatewayAuth, remoteAgentName, type AuthParams, type ClientInfo } from "./auth.js";
 import { OwnerSessions, deskPage, lockPage, setupPage, type OwnerCall } from "./owner-page.js";
@@ -68,8 +68,9 @@ export function versionAtLeast(have: string, need: string): boolean {
 }
 
 /** The tools a signed-in remote agent is offered, with the hints ChatGPT reads. */
-export function gatewayTools(scoped = false): Array<Record<string, unknown>> {
-  return MCP_TOOLS.filter((t) => (scoped ? SCOPED_KEY_TOOLS : RESTRICTED_AGENT_TOOLS).has(t.name)).map((t) => ({
+export function gatewayTools(scoped: boolean | KeyScope = false): Array<Record<string, unknown>> {
+  const offered = scoped ? keyTools(scoped === true ? undefined : scoped) : RESTRICTED_AGENT_TOOLS;
+  return MCP_TOOLS.filter((t) => offered.has(t.name)).map((t) => ({
     ...t,
     annotations: t.name === "recall"
       ? { readOnlyHint: true }
@@ -99,7 +100,7 @@ export async function forwardToolCall(call: DaemonCall, agentRaw: unknown, sessi
   if (scope) {
     // A call on an access key: two tools, and the daemon holds every read to the key's scope.
     // Anything else is refused here without running, and the attempt goes on the access record.
-    if (!SCOPED_KEY_TOOLS.has(name) || !method) {
+    if (!keyTools(scope).has(name) || !method) {
       try { await (call as unknown as (m: string, p: Record<string, unknown>) => Promise<unknown>)("key.refused", { agent, scope, tool: name, args: { action: args.action, id: args.id } }); } catch { /* the refusal stands either way */ }
       return { ...text(`This access key does not include the ${name} tool.`), isError: true };
     }
@@ -383,7 +384,7 @@ export function buildApp(opts: GatewayOpts) {
       const who = keyName ? `${agent}#key-${keyName}` : agent;
       // The file hand-over tool: only when switched on, and only for a key that holds a grant.
       const offersFiles = Boolean(opts.files && keyName && opts.files.grants.forKey(keyName).length > 0);
-      const toolList = () => [...gatewayTools(Boolean(scope)), ...(offersFiles ? [fileTool()] : [])];
+      const toolList = () => [...gatewayTools(scope ?? false), ...(offersFiles ? [fileTool()] : [])];
       const toolCall = (name: string, args: Record<string, unknown>) => {
         if (name === FILE_TOOL_NAME && offersFiles) return receiveFile(opts.files!, keyName, agent, scope, args);
         if (!sessions.has(who)) sessions.set(who, `gateway-${who.replace("#", "-")}-${randomUUID()}`);
@@ -445,7 +446,7 @@ async function main(): Promise<void> {
   const flag = (name: string) => { const i = process.argv.indexOf(name); return i >= 0 ? (process.argv[i + 1] ?? "") : null; };
   if (process.argv.includes("--list-keys")) {
     const keys = auth.listKeys();
-    console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}${k.scope?.standing === true ? `, standing (desk items addressed to ${k.agent} and what is attached to them)` : ""}${k.scope?.search === true ? `, searching (memories the access policy lets ${k.agent} read)` : ""}, approved as ${k.approval}`).join("\n") : "No access keys.");
+    console.error(keys.length ? keys.map((k) => `${k.name}: agent ${k.agent}, memories ${k.scope?.memories?.join(" ") || "none"}, desk ${k.scope?.desk?.join(" ") || "none"}${k.scope?.standing === true ? `, standing (desk items addressed to ${k.agent} and what is attached to them)` : ""}${k.scope?.search === true ? `, searching (memories the access policy lets ${k.agent} read)` : ""}${k.scope?.reads ? `, reads classes ${k.scope.reads.classes.join(" ") || "none"}${k.scope.reads.unclassified ? " + unclassified" : ""}${k.scope.reads.history ? " + conversation history" : ""}${k.scope.reads.knowledge ? " + concepts, files, reflections, skills" : ""}` : ""}${k.scope?.writes?.length ? `, may save in ${k.scope.writes.join(" ")}` : ""}, approved as ${k.approval}`).join("\n") : "No access keys.");
     return;
   }
   if (process.argv.includes("--list-events")) {
@@ -500,9 +501,9 @@ async function main(): Promise<void> {
   const issueId = flag("--issue-key");
   if (issueId !== null) {
     // The approval is spent in the daemon, which hands back exactly what the owner approved.
-    const out = await ipc.call("owner.page", { sessionId: "gateway-keys", args: { op: "redeem", id: issueId, kind: "issue_key" } }, 60_000) as { ok?: boolean; error?: string; content?: { name: string; agent: string; memories: string[]; desk: string[]; standing?: boolean; search?: boolean } };
+    const out = await ipc.call("owner.page", { sessionId: "gateway-keys", args: { op: "redeem", id: issueId, kind: "issue_key" } }, 60_000) as { ok?: boolean; error?: string; content?: { name: string; agent: string; memories: string[]; desk: string[]; standing?: boolean; search?: boolean; reads?: KeyScope["reads"]; writes?: KeyScope["writes"] } };
     if (!out?.ok || !out.content) { console.error(`[gateway] no key issued: ${out?.error ?? "the daemon gave no answer"}`); process.exitCode = 1; await ipc.close?.(); return; }
-    const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk, standing: out.content.standing === true, search: out.content.search === true }, issueId);
+    const file = auth.issueKey(out.content.name, out.content.agent, { memories: out.content.memories, desk: out.content.desk, standing: out.content.standing === true, search: out.content.search === true, ...(out.content.reads ? { reads: out.content.reads } : {}), ...(out.content.writes ? { writes: out.content.writes } : {}) }, issueId);
     console.error(`[gateway] access key ${out.content.name} issued for the agent ${out.content.agent}. Its value is in ${file} (not shown here).`);
     await ipc.close?.();
     return;

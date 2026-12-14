@@ -101,6 +101,7 @@ export function mayRead(access: AgentAccess, privacy: string | undefined | null)
  * 1.0 access keys: a key the owner issued for one narrow job reads only the memories and desk
  * items named on it, whatever privacy class they carry, and nothing else at all.
  */
+export interface KeyReads { classes: PrivacyClass[]; unclassified?: boolean; history?: boolean; knowledge?: boolean }
 export interface KeyScope {
   memories: string[];
   desk: string[];
@@ -116,6 +117,16 @@ export interface KeyScope {
    * and nothing that has no privacy class.
    */
   search?: boolean;
+  /**
+   * What the owner chose to open to this key (1.0.10), each part chosen separately: which
+   * privacy classes of memory, memories with no class, conversation history, and the rest of
+   * the graph (concepts, files, reflections, reasoning notes, skills). When present it decides
+   * the key's search on its own; the access policy file is not consulted. A record that
+   * mentions a credential is held back whatever is chosen (see mentionsCredential).
+   */
+  reads?: KeyReads;
+  /** Privacy classes this key may save new imported memories in (1.0.10). Always inside reads.classes. */
+  writes?: PrivacyClass[];
   /** The key's name, carried so every call on it can be written to the access record. */
   key?: string;
 }
@@ -140,9 +151,50 @@ export function cleanScope(raw: unknown): KeyScope | undefined {
   // Only the exact value true widens a key. Anything else leaves it at the named ids.
   if (o.standing === true) scope.standing = true;
   if (o.search === true) scope.search = true;
+  const classList = (v: unknown): PrivacyClass[] =>
+    Array.isArray(v) ? [...new Set(v.filter((c): c is PrivacyClass => typeof c === "string" && (PRIVACY_CLASSES as readonly string[]).includes(c)))] : [];
+  if (o.reads && typeof o.reads === "object" && !Array.isArray(o.reads)) {
+    const r = o.reads as Record<string, unknown>;
+    const reads: KeyReads = { classes: classList(r.classes) };
+    if (r.unclassified === true) reads.unclassified = true;
+    if (r.history === true) reads.history = true;
+    if (r.knowledge === true) reads.knowledge = true;
+    if (reads.classes.length || reads.unclassified || reads.history || reads.knowledge) scope.reads = reads;
+  }
+  // A key never saves into a class it cannot read back under its own scope.
+  const writes = classList(o.writes).filter((c) => scope.reads?.classes.includes(c));
+  if (writes.length) scope.writes = writes;
   if (typeof o.key === "string" && /^[a-z0-9][a-z0-9-]{2,39}$/.test(o.key)) scope.key = o.key;
   return scope;
 }
 
 /** The tools a scoped key may call. */
 export const SCOPED_KEY_TOOLS: ReadonlySet<string> = new Set(["recall", "desk"]);
+const CONTRIBUTING_KEY_TOOLS: ReadonlySet<string> = new Set(["recall", "desk", "import_memories"]);
+/** The tools this key may call: the two every key has, plus import_memories on a key that may save. */
+export function keyTools(scope: KeyScope | undefined): ReadonlySet<string> {
+  return scope?.writes?.length ? CONTRIBUTING_KEY_TOOLS : SCOPED_KEY_TOOLS;
+}
+
+/** What a key's search may read: the owner's choices on the key when it has them, else the searching-key rule. */
+export function keyReadAccess(scope: KeyScope, agent: string): AgentAccess {
+  if (!scope.reads) return keySearchAccess(agent);
+  return { all: false, classes: new Set(scope.reads.classes), unclassified: scope.reads.unclassified === true };
+}
+
+/** Limits on what a key that may save can save (1.0.10). */
+export const KEY_IMPORT_PER_DAY = 20;
+export const KEY_IMPORT_MAX_CHARS = 2000;
+
+const CREDENTIAL_WORDS = /\b(pass ?words?|passwd|passphrases?|api[ _-]?keys?|secret\w*|tokens?|credential\w*|creds|ssh[ _-]key\w*|private[ _-]key\w*|access[ _-]key\w*|signing[ _-]key\w*|bearer|login (is|details|info)|log ?in:|2fa|one[- ]time code|ftp[ _-]?pass\w*|cpanel)\b|\.pem\b|\.env\b|\.bearer\b|\.token\b/i;
+const CREDENTIAL_SHAPES = /(?:sk|rk|pk)[_-](?:live|test|proj|ant|or)[_-][A-Za-z0-9_-]{6,}|\bsk-[A-Za-z0-9_-]{16,}|whsec_[A-Za-z0-9]{6,}|gsk_[A-Za-z0-9]{6,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[abprs]-[A-Za-z0-9-]{8,}|\bAKIA[0-9A-Z]{12,}|-----BEGIN [A-Z ]+-----|sould_key_[A-Za-z0-9_-]+|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}|\b[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASS|PASSWORD|PWD)\b\s*[=:]|:\/\/[^\s\/:@]+:[^\s\/@]+@|[A-Za-z0-9+\/_-]{40,}/;
+/**
+ * True when a record mentions a credential or contains something shaped like one. Such a record
+ * is never handed to an access key, whatever the key's flags and whatever class the record has.
+ * It leans far toward yes on purpose: a work note withheld costs an outside reader one note,
+ * and a secret handed over cannot be taken back.
+ */
+export function mentionsCredential(text: unknown): boolean {
+  const t = typeof text === "string" ? text : text == null ? "" : JSON.stringify(text) ?? "";
+  return CREDENTIAL_WORDS.test(t) || CREDENTIAL_SHAPES.test(t);
+}

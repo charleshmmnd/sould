@@ -29,7 +29,7 @@ export declare const MIN_DAEMON_VERSION: string;
 export declare const GATEWAY_VERSION: string;
 export declare function versionAtLeast(have: string, need: string): boolean;
 /** The tools a signed-in remote agent is offered, with the hints ChatGPT reads. */
-export declare function gatewayTools(scoped?: boolean): Array<Record<string, unknown>>;
+export declare function gatewayTools(scoped?: boolean | KeyScope): Array<Record<string, unknown>>;
 /** True only for a request made straight from this computer to its loopback address. */
 export declare function isLocalOnly(remote: string | undefined, headers: Record<string, string | string[] | undefined>): boolean;
 export type DaemonCall = (method: string, params: Record<string, unknown>) => Promise<{

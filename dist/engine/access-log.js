@@ -6,7 +6,7 @@
  * it was allowed. If the record cannot be written, the answer is withheld. A read nobody can
  * account for later is a read that should not have happened.
  */
-import { SCOPED_KEY_TOOLS } from "./access.js";
+import { keyTools } from "./access.js";
 const short = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 /** Build the record for one call from what was asked and what came back. */
 export function keyAccessEntry(scope, agent, tool, args, result, refusedOutright = false) {
@@ -63,8 +63,9 @@ export const UNRECORDED = "This access key's call could not be recorded, so noth
  * If the record cannot be written, the answer is withheld.
  */
 export async function scopedCall(store, scope, agent, tool, args, run, onError = () => { }) {
-    const outside = !SCOPED_KEY_TOOLS.has(tool);
-    let out = { content: [{ type: "text", text: `This access key does not include the ${tool} tool. It can use: ${[...SCOPED_KEY_TOOLS].join(", ")}.` }] };
+    const allowed = keyTools(scope);
+    const outside = !allowed.has(tool);
+    let out = { content: [{ type: "text", text: `This access key does not include the ${tool} tool. It can use: ${[...allowed].join(", ")}.` }] };
     if (!outside) {
         try {
             out = await run();

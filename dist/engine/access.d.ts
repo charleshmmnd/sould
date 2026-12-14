@@ -50,6 +50,12 @@ export declare function mayRead(access: AgentAccess, privacy: string | undefined
  * 1.0 access keys: a key the owner issued for one narrow job reads only the memories and desk
  * items named on it, whatever privacy class they carry, and nothing else at all.
  */
+export interface KeyReads {
+    classes: PrivacyClass[];
+    unclassified?: boolean;
+    history?: boolean;
+    knowledge?: boolean;
+}
 export interface KeyScope {
     memories: string[];
     desk: string[];
@@ -65,6 +71,16 @@ export interface KeyScope {
      * and nothing that has no privacy class.
      */
     search?: boolean;
+    /**
+     * What the owner chose to open to this key (1.0.10), each part chosen separately: which
+     * privacy classes of memory, memories with no class, conversation history, and the rest of
+     * the graph (concepts, files, reflections, reasoning notes, skills). When present it decides
+     * the key's search on its own; the access policy file is not consulted. A record that
+     * mentions a credential is held back whatever is chosen (see mentionsCredential).
+     */
+    reads?: KeyReads;
+    /** Privacy classes this key may save new imported memories in (1.0.10). Always inside reads.classes. */
+    writes?: PrivacyClass[];
     /** The key's name, carried so every call on it can be written to the access record. */
     key?: string;
 }
@@ -76,3 +92,17 @@ export declare const KEY_SCOPE_MAX = 20;
 export declare function cleanScope(raw: unknown): KeyScope | undefined;
 /** The tools a scoped key may call. */
 export declare const SCOPED_KEY_TOOLS: ReadonlySet<string>;
+/** The tools this key may call: the two every key has, plus import_memories on a key that may save. */
+export declare function keyTools(scope: KeyScope | undefined): ReadonlySet<string>;
+/** What a key's search may read: the owner's choices on the key when it has them, else the searching-key rule. */
+export declare function keyReadAccess(scope: KeyScope, agent: string): AgentAccess;
+/** Limits on what a key that may save can save (1.0.10). */
+export declare const KEY_IMPORT_PER_DAY = 20;
+export declare const KEY_IMPORT_MAX_CHARS = 2000;
+/**
+ * True when a record mentions a credential or contains something shaped like one. Such a record
+ * is never handed to an access key, whatever the key's flags and whatever class the record has.
+ * It leans far toward yes on purpose: a work note withheld costs an outside reader one note,
+ * and a secret handed over cannot be taken back.
+ */
+export declare function mentionsCredential(text: unknown): boolean;
