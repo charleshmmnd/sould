@@ -4,6 +4,11 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.9] - 2026-12-13
+
+### Fixed
+- Recall for a reader without full access (an app-connected agent or a searching key) ended an empty answer with "N result(s) exist but are outside what the owner's access policy lets it read". A number, or even the fact that hidden matches exist, tells that reader about records outside its scope. The answer is now the same whether or not anything was withheld. Found in Astra's independent test of the 1.0.8 searching key.
+
 ## [1.0.8] - 2026-12-13
 
 ### Added

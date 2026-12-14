@@ -8,7 +8,7 @@ import { cleanScope, keySearchAccess, mayRead, _resetAccessCache, type KeyScope 
 import { actionContent as normalize, describe as describeApproval, digestOf } from "../src/engine/owner.js";
 import type { GlobalPluginState } from "../src/engine/state.js";
 
-const rows = [
+const allRows = [
   ...Array.from({ length: 30 }, (_, i) => ({ id: `memory:u${i}`, text: `unclassified private note ${i}`, score: 0.95 - i * 0.005, table: "memory" })),
   { id: "memory:biz", text: "the agency pays the bills", score: 0.6, table: "memory" },
   { id: "memory:legal", text: "the custody order", score: 0.59, table: "memory" },
@@ -20,7 +20,8 @@ const provenance = new Map<string, Record<string, unknown>>([
   ["memory:legal", { author: "claude-code", privacy: "legal", verify_status: "verified" }],
 ]);
 
-async function run(scope: KeyScope | undefined, opts: { getProvenance?: (ids: string[]) => Promise<Map<string, Record<string, unknown>>>; embeddings?: boolean } = {}) {
+async function run(scope: KeyScope | undefined, opts: { getProvenance?: (ids: string[]) => Promise<Map<string, Record<string, unknown>>>; embeddings?: boolean; rows?: typeof allRows } = {}) {
+  const rows = opts.rows ?? allRows;
   const { createRecallToolDef } = await import("../src/engine/tools/recall.js");
   const { SessionState } = await import("../src/engine/state.js");
   const seen: Array<Record<string, number>> = [];
@@ -135,5 +136,25 @@ describe("recall on a key", () => {
     const r = await run({ memories: ["memory:named1"], desk: [], search: true, key: "astra-read" }, { embeddings: false });
     expect(r.text).toContain("Memory system unavailable");
     expect(r.text).toContain("a memory named on the key");
+  });
+});
+
+describe("a restricted reader learns nothing from what is withheld (1.0.9)", () => {
+  const key: KeyScope = { memories: [], desk: [], search: true, key: "astra-read" };
+  const visible = allRows.filter((r) => r.id === "memory:biz");
+  const hidden = allRows.filter((r) => r.id !== "memory:biz");
+  it("nothing visible: the answer is identical with no hidden matches and with 33 of them", async () => {
+    const none = await run(key, { rows: [] });
+    const many = await run(key, { rows: hidden });
+    expect(many.text).toBe(none.text);
+    expect(many.details).toEqual(none.details);
+    expect(many.text.startsWith('No memories found matching "bills".\n')).toBe(true);
+    expect(many.text).not.toMatch(/outside|exist|withheld|\d+ result/);
+  });
+  it("one visible record: the answer, count and order are identical whatever is hidden beside it", async () => {
+    const alone = await run(key, { rows: visible });
+    const crowded = await run(key, { rows: [...hidden, ...visible] });
+    expect(crowded.text).toBe(alone.text);
+    expect(crowded.details).toEqual(alone.details);
   });
 });

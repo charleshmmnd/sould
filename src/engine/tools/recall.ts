@@ -294,8 +294,9 @@ export function createRecallToolDef(state: GlobalPluginState, session: SessionSt
         else { try { prov = await store.getProvenance(all.map((r) => String(r.id))); } catch { /* display only */ } }
 
         if (all.length === 0) {
-          const why = withheld > 0 ? ` ${withheld} result(s) exist but are outside what the owner's access policy lets ${session.agent} read.` : "";
-          return { content: [{ type: "text" as const, text: `No memories found matching "${params.query}".${why}` }], details: null };
+          // The same answer whether or not something was withheld (1.0.9). Saying that hidden
+          // matches exist, or how many, tells a restricted reader about records outside its scope.
+          return { content: [{ type: "text" as const, text: `No memories found matching "${params.query}".` }], details: null };
         }
 
         const formatted = all.map((r, i) => {
