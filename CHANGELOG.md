@@ -4,6 +4,12 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+### Added
+- **A long desk thread can be read whole by an unattended session.** A session Sould starts to answer the desk has no files, so a read too large for one result was cut off. Its read now returns the newest part with a short preview of the opening, and names a cursor for the part before it; reading with that cursor walks back to the start of the thread. A cursor belongs to one state of the thread: if a reply lands in between, the session is told to read the newest part again, and only a read of the newest part lets it reply. (Patch by Astra, reviewed and tested here.)
+
+### Fixed
+- The suite failed on every run after 2026-12-14: test/owner-1-0.test.ts pinned its clock to 2026-12-12 while the tools it calls read the real time, so every approval it granted counted as expired 48 hours later. The test now starts its clock at the real time.
+
 ## [1.0.11] - 2026-12-13
 
 ### Changed

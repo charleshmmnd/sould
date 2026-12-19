@@ -55,6 +55,14 @@ export declare function decideOrphanAction(activeClients: number | undefined): "
  * @internal
  */
 export declare const __testing: {
+    handleToolCall: typeof handleToolCall;
     compareSemver: (a: string, b: string) => number;
 };
+declare function handleToolCall(toolName: string, args: Record<string, unknown>): Promise<{
+    content: Array<{
+        type: "text";
+        text: string;
+    }>;
+}>;
 export declare const AUTOSTART: boolean;
+export {};

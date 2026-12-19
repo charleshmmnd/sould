@@ -25,7 +25,7 @@ const now = () => clock;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "sould-owner-"));
-  clock = Date.parse("2026-12-12T20:00:00Z");
+  clock = Date.now();   // the tools read the real time, so a fixed day here made every granted approval expired two days later
   key = new OwnerKey(dir, now);
   key.set(PASS);
   store = new FakeOwnerStore();

@@ -35,6 +35,7 @@ import { IpcClient, IpcError } from "./ipc-client.js";
 import { ensureDaemon, resolveTransport } from "./daemon-spawn.js";
 import { MCP_TOOLS, MCP_TO_IPC_METHOD } from "../shared/tool-defs.js";
 import { isUnattended, unattendedPin, unattendedRefusal, unattendedReply, UNATTENDED_TOOLS } from "../shared/unattended.js";
+import { wakePage } from "../shared/wake-page.js";
 import { IpcErrorCode } from "../shared/ipc-types.js";
 import { log } from "../engine/log.js";
 import { resolveAgentIdentity } from "../shared/agent-identity.js";
@@ -108,6 +109,7 @@ export function decideOrphanAction(activeClients: number | undefined): "recycle"
  * @internal
  */
 export const __testing = {
+  handleToolCall,
   compareSemver: (a: string, b: string) => compareSemver(a, b),
 };
 
@@ -315,8 +317,18 @@ async function handleToolCall(
         // The thread's length is noted before the read. Anything that lands after this makes the reply lose.
         const c = await client.call<{ ok?: boolean; error?: string; revision?: number; generation?: number }>("wake.check", { agent: AGENT.agent, item: pin.item, request: pin.request, generation: pin.generation }, 30_000);
         if (!c?.ok || typeof c.revision !== "number") return refuse(`Nothing to do: ${c?.error ?? "the daemon did not confirm this request still stands"}. Do not reply.`);
-        unattendedRevision = c.revision;
-        args = { action: "read", id: pin.item };
+        if (args.cursor !== undefined && c.revision !== unattendedRevision)
+          return refuse("Read the latest page without cursor first. The thread may have changed.");
+        const result = await client.call<{ content: Array<{ type: "text"; text: string }> }>(
+          ipcMethod, { sessionId: SESSION_ID, agent: AGENT.agent, model: AGENT.model,
+            args: { action: "read", id: pin.item } }, TOOL_TIMEOUT_MS[toolName],
+        );
+        const raw = result.content[0]?.text;
+        if (!raw?.startsWith(pin.item + "  ")) return refuse(raw?.slice(0, 300) || "No desk text. Do not reply.");
+        const page = wakePage(raw, c.revision, pin.request, args.cursor);
+        // Only a successful latest read may authorize a reply at a new revision.
+        if (args.cursor === undefined) unattendedRevision = c.revision;
+        return { content: [{ type: "text", text: page.text }] };
       } else {
         if (unattendedRevision < 0) return refuse("Read the item first (action read). A reply is taken only from a session that has read the thread.");
         unattendedReplies++; // counted before it is sent: a reply that may have landed is never sent twice
@@ -390,7 +402,12 @@ async function main(): Promise<void> {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: UNATTENDED ? MCP_TOOLS.filter((t) => UNATTENDED_TOOLS.has(t.name)) : MCP_TOOLS,
+    tools: UNATTENDED ? MCP_TOOLS.filter((t) => UNATTENDED_TOOLS.has(t.name)).map((t) => ({
+      ...t,
+      inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties,
+        cursor: { type: "string", description: "For read only. Omit for newest text. Copy an older page cursor from the preceding read." },
+      } },
+    })) : MCP_TOOLS,
   }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
