@@ -4,6 +4,8 @@ All notable changes to Sould are documented here. The 0.7.x series introduced th
 
 ## [Unreleased]
 
+## [1.0.12] - 2026-12-19
+
 ### Added
 - **A long desk thread can be read whole by an unattended session.** A session Sould starts to answer the desk has no files, so a read too large for one result was cut off. Its read now returns the newest part with a short preview of the opening, and names a cursor for the part before it; reading with that cursor walks back to the start of the thread. A cursor belongs to one state of the thread: if a reply lands in between, the session is told to read the newest part again, and only a read of the newest part lets it reply. (Patch by Astra, reviewed and tested here.)
 

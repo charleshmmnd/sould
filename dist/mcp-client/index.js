@@ -32,7 +32,7 @@ import { isUnattended, unattendedPin, unattendedRefusal, unattendedReply, UNATTE
 import { wakePage } from "../shared/wake-page.js";
 import { log } from "../engine/log.js";
 import { resolveAgentIdentity } from "../shared/agent-identity.js";
-const CLIENT_VERSION = "1.0.11";
+const CLIENT_VERSION = "1.0.12";
 let ipc = null;
 /** In-flight connect promise — concurrent callers share it so we never
  *  fire two daemon-spawn attempts in parallel (the lock-contention bug
